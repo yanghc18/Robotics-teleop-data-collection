@@ -1,4 +1,4 @@
-# intel-teleop-data-collection
+# Robotics-teleop-data-collection
 
 Teleoperation and multi-modal data collection platform built on Intel PTL + Intel Robotics AI Suite.
 
@@ -48,8 +48,8 @@ ROS 2 packages:
 New PTL (Ubuntu 24.04):
 
 ```bash
-git clone https://github.com/yanghc18/intel-teleop-data-collection.git ~/intel-teleop-data-collection
-cd ~/intel-teleop-data-collection
+git clone https://github.com/yanghc18/Robotics-teleop-data-collection.git ~/Robotics-teleop-data-collection
+cd ~/Robotics-teleop-data-collection
 [PROXY=http://host:port] bash system_config/scripts/setup_ptl.sh   # P0 platform, P1 LXD, P2 workspace, P4 teleop container
 bash system_config/scripts/p0b_setup_rt_kernel.sh                  # PREEMPT_RT kernel, core 3 isolated for the 1 kHz loop, then reboot
 ```
@@ -78,3 +78,5 @@ sudo lxc exec teleop -- bash -c 'source /root/teleop_ws/install/setup.bash; ros2
 | P8 | Documentation and delivery | Not started |
 
 Currently only the PTL system is available; external devices are pending. Software integration proceeds with mock hardware first.
+
+Formerly named `intel-teleop-data-collection`.
