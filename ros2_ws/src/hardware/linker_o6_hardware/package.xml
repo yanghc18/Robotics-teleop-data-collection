@@ -4,7 +4,7 @@
   <name>linker_o6_hardware</name>
   <version>0.1.0</version>
   <description>ros2_control SystemInterface for the Linker Bot O6 hand over SocketCAN.</description>
-  <maintainer email="noreply@example.com">intel-teleop-data-collection</maintainer>
+  <maintainer email="noreply@example.com">Robotics-teleop-data-collection</maintainer>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>

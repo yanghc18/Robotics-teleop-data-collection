@@ -4,7 +4,7 @@
   <name>teleop_msgs</name>
   <version>0.1.0</version>
   <description>Messages for the teleoperation and data collection platform.</description>
-  <maintainer email="noreply@example.com">intel-teleop-data-collection</maintainer>
+  <maintainer email="noreply@example.com">Robotics-teleop-data-collection</maintainer>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>

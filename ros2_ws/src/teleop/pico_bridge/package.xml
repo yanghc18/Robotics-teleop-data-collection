@@ -4,7 +4,7 @@
   <name>pico_bridge</name>
   <version>0.1.0</version>
   <description>Pico 4 Ultra (XRoboToolkit PC Service) -> ROS 2 head / wrist tracker poses.</description>
-  <maintainer email="noreply@example.com">intel-teleop-data-collection</maintainer>
+  <maintainer email="noreply@example.com">Robotics-teleop-data-collection</maintainer>
   <license>Apache-2.0</license>
 
   <exec_depend>rclpy</exec_depend>

@@ -17,7 +17,7 @@ setup(
     install_requires=['setuptools'],
     tests_require=['pytest'],
     zip_safe=True,
-    maintainer='intel-teleop-data-collection',
+    maintainer='Robotics-teleop-data-collection',
     maintainer_email='noreply@example.com',
     description='Operator wrist poses / glove data -> TeleopAction.',
     license='Apache-2.0',

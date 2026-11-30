@@ -4,7 +4,7 @@
   <name>teleop_safety</name>
   <version>0.1.0</version>
   <description>Host-side safety monitor: e-stop, deadman, command timeout, soft joint/velocity/workspace limits.</description>
-  <maintainer email="noreply@example.com">intel-teleop-data-collection</maintainer>
+  <maintainer email="noreply@example.com">Robotics-teleop-data-collection</maintainer>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>

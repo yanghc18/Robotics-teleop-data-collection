@@ -4,7 +4,7 @@
   <name>teleop_retargeting</name>
   <version>0.1.0</version>
   <description>Operator wrist poses / glove data -> TeleopAction (arm IK with clutch, O6 finger mapping).</description>
-  <maintainer email="noreply@example.com">intel-teleop-data-collection</maintainer>
+  <maintainer email="noreply@example.com">Robotics-teleop-data-collection</maintainer>
   <license>Apache-2.0</license>
 
   <exec_depend>rclpy</exec_depend>
