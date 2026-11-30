@@ -1,6 +1,8 @@
 controller_manager:
   ros__parameters:
     update_rate: 1000  # Hz
+    # RT update thread only; other threads stay off the isolated cores (isolcpus 3, p0b_setup_rt_kernel.sh).
+    cpu_affinity: [3]
 
     # One broadcaster per hardware component: a failing component only stops its own /joint_states.
     left_arm_state_broadcaster:
