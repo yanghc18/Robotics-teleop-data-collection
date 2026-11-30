@@ -208,7 +208,7 @@ All files are in [`system_config/`](../system_config):
 ### P1.1 Run
 
 ```bash
-cd ~/intel-teleop-data-collection
+cd ~/Robotics-teleop-data-collection
 set -a; . /etc/environment; set +a
 sudo -E ./system_config/scripts/p1_setup_lxd.sh 2>&1 | tee ~/p1_setup.log
 newgrp lxd   # or re-login, to use lxc without sudo
@@ -293,7 +293,7 @@ The ROS 2 workspace is `ros2_ws/` in this repo:
 ### P2.2 Build
 
 ```bash
-cd ~/intel-teleop-data-collection
+cd ~/Robotics-teleop-data-collection
 ./system_config/scripts/p2_setup_ws.sh 2>&1 | tee ~/p2_setup.log
 ```
 
@@ -625,12 +625,12 @@ Everything on the host is reproducible from this repo; LXD containers and `/data
 
 ```bash
 # Old PTL (optional)
-sudo bash ~/intel-teleop-data-collection/system_config/scripts/lxd_backup.sh export /data/backup/lxd
+sudo bash ~/Robotics-teleop-data-collection/system_config/scripts/lxd_backup.sh export /data/backup/lxd
 
 # New PTL (Ubuntu 24.04 installed, user with sudo)
 sudo apt-get install -y git
-git clone https://github.com/yanghc18/intel-teleop-data-collection.git ~/intel-teleop-data-collection
-cd ~/intel-teleop-data-collection
+git clone https://github.com/yanghc18/Robotics-teleop-data-collection.git ~/Robotics-teleop-data-collection
+cd ~/Robotics-teleop-data-collection
 PROXY=<PROXY> NO_PROXY_EXTRA=<LOCAL_SUBNETS> bash system_config/scripts/setup_ptl.sh   # omit PROXY outside the corporate network
 # after a failure: fix, then  bash system_config/scripts/setup_ptl.sh --from p1   (or p2, p4)
 # re-login (render, lxd, realtime groups)
