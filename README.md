@@ -10,7 +10,7 @@ Teleoperation and multi-modal data collection platform built on Intel PTL + Inte
 |---|---|
 | Compute | Intel PTL 368H, Ubuntu 24.04 LTS, PREEMPT_RT, iGPU/NPU, NVMe, I226 |
 | Software | ROS2 Jazzy, ros2_control, MoveIt2, OpenVINO, Intel Robotics AI Suite |
-| Arms | OpenARM 2.0 x2, Anvil Robotics edition ([anvil-robotics/openarm](https://github.com/anvil-robotics/openarm)), classic CAN 1 Mbps |
+| Arms | OpenARM 2.0 x2, Anvil Robotics edition ([anvil-robotics/openarm](https://github.com/anvil-robotics/openarm)), classic CAN 1 Mbps (CAN-FD to be confirmed on delivery) |
 | Hands | Linker Bot O6 x2 (CAN) |
 | XR | Pico 4 Ultra (head) + 2 Pico Motion Trackers (wrists); deadman / clutch from the keyboard (foot pedal optional) |
 | Hand mocap | Manus Gloves (Linux SDK) |
@@ -40,7 +40,7 @@ ROS 2 packages:
 ## Documents
 
 - [docs/plan.md](docs/plan.md) - Implementation plan (architecture, deployment, ROS2 packages, topics, phases)
-- [docs/setup_steps.md](docs/setup_steps.md) - Executed setup steps and test reports for P0-P4, new-PTL migration (with Dockerfile mapping)
+- [docs/setup_steps.md](docs/setup_steps.md) - Executed setup steps and test reports for P0-P4 (incl. RT kernel latency), new-PTL migration (with Dockerfile mapping)
 - [docs/architecture_request.md](docs/architecture_request.md) - Original architecture design request
 
 ## Quick Start
@@ -51,7 +51,7 @@ New PTL (Ubuntu 24.04):
 git clone https://github.com/yanghc18/intel-teleop-data-collection.git ~/intel-teleop-data-collection
 cd ~/intel-teleop-data-collection
 [PROXY=http://host:port] bash system_config/scripts/setup_ptl.sh   # P0 platform, P1 LXD, P2 workspace, P4 teleop container
-bash system_config/scripts/p0b_setup_rt_kernel.sh                  # before real hardware: PREEMPT_RT kernel, then reboot
+bash system_config/scripts/p0b_setup_rt_kernel.sh                  # PREEMPT_RT kernel, core 3 isolated for the 1 kHz loop, then reboot
 ```
 
 Run with mock hardware and a simulated operator:
@@ -67,7 +67,7 @@ sudo lxc exec teleop -- bash -c 'source /root/teleop_ws/install/setup.bash; ros2
 
 | Phase | Description | Status |
 |---|---|---|
-| P0 | Platform setup (Intel Robotics AI Suite Getting Started) | Done; RT kernel scripted (`p0b_setup_rt_kernel.sh`), not installed yet |
+| P0 | Platform setup (Intel Robotics AI Suite Getting Started) | Done; PREEMPT_RT kernel installed, 1 kHz loop (mock) std 0.013 ms, no period > 1.1 ms in 10 min |
 | P1 | LXD containers and DDS networking | Done (USB passthrough pending devices) |
 | P2 | Hardware drivers | Done with mock hardware and simulated O6 on vcan; real-hardware validation pending |
 | P3 | Safety layer | Done with mock hardware (acceptance test passed); real-arm tests pending (hardware e-stop button optional) |
@@ -78,4 +78,3 @@ sudo lxc exec teleop -- bash -c 'source /root/teleop_ws/install/setup.bash; ros2
 | P8 | Documentation and delivery | Not started |
 
 Currently only the PTL system is available; external devices are pending. Software integration proceeds with mock hardware first.
-The PREEMPT_RT kernel will be installed before the real-hardware tests; P2-P4 with mock hardware do not require it.

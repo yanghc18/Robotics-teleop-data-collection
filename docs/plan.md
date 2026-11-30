@@ -11,7 +11,7 @@
 |---|---|
 | Compute | Intel PTL 368H, Ubuntu 24.04 LTS, PREEMPT_RT, iGPU/NPU, NVMe, I226 |
 | Software | ROS2 Jazzy, ros2_control, MoveIt2, OpenVINO, Intel Robotics AI Suite |
-| Arms | OpenARM 2.0, Anvil Robotics edition ([anvil-robotics/openarm](https://github.com/anvil-robotics/openarm); Damiao motors, candleLight USB-CAN, classic CAN 1 Mbps, one CAN bus per arm) |
+| Arms | OpenARM 2.0, Anvil Robotics edition ([anvil-robotics/openarm](https://github.com/anvil-robotics/openarm); Damiao motors, candleLight USB-CAN, classic CAN 1 Mbps per the public repo (CAN-FD to be confirmed on delivery), one CAN bus per arm) |
 | Dexterous hands | Linker Bot O6 (USB-CAN or vendor interface, left and right) |
 | XR | Pico 4 Ultra (head pose over Wi-Fi 6/6E) + 2 Pico Motion Trackers (strapped to the wrists / glove backs, wrist poses); deadman / clutch published from the keyboard by an assistant (`/teleop/deadman`), foot pedal optional (not purchased yet) |
 | Hand mocap | Manus Gloves (Manus Linux SDK, dongle connected directly to PTL via USB) |
@@ -197,7 +197,7 @@ sequenceDiagram
 
 | Module | Rate | Notes |
 |---|---|---|
-| ros2_control (OpenARM) | 1 kHz | RT thread, isolcpus |
+| ros2_control (OpenARM) | 1 kHz | RT thread on isolated core 3 |
 | Safety monitor / interpolation | 500 Hz | Fills gaps from lower-rate upstream commands |
 | Linker O6 control | 100-200 Hz | Depends on O6 communication capability |
 | Retargeting / IK | 100-200 Hz | Upsampled to controller |
@@ -346,7 +346,7 @@ flowchart LR
 - Pico on the same subnet as the robot with a dedicated SSID; power saving disabled.
 
 ### 8.4 Final Container Solution (Confirmed: LXD Hybrid)
-- **Host**: `openarm_bringup` (ros2_control + hardware + safety) as a systemd service, `SCHED_FIFO` priority 80, pinned to isolated P-cores.
+- **Host**: `openarm_bringup` (ros2_control + hardware + safety) as a systemd service; the ros2_control RT thread (`SCHED_FIFO`) is pinned to isolated P-core 3, which runs with poll-only idle.
 - **LXD `teleop`**: pico_bridge, manus_bridge, retargeting, MoveIt2; USB passthrough of Manus dongle.
 - **LXD `perception-ai`**: realsense (D435i + D405 x2, USB passthrough by serial), OpenVINO, VLA runtime; gpu + `/dev/accel` (NPU) passthrough; `security.nesting=true`.
 - **LXD `data`**: recorder, episode_manager, dataset_tools; dedicated NVMe partition mounted at `/data`.
@@ -354,32 +354,38 @@ flowchart LR
 
 ### 8.5 Final ROS2 Package Tree
 
+✅ implemented, ⏳ planned; upstream packages are imported into `src/` from `upstream.repos` (not in the repo).
+
 ```
-ros2_ws/src/
-├── description/
-│   ├── openarm_description/
-│   └── openarm_moveit_config/
-├── hardware/
-│   ├── openarm_hardware/          # Host
-│   ├── linker_o6_hardware/        # Host
-│   └── openarm_bringup/           # Host
-├── teleop/
-│   ├── teleop_msgs/
-│   ├── pico_bridge/               # LXD teleop
-│   ├── manus_bridge/              # LXD teleop
-│   ├── teleop_retargeting/        # LXD teleop
-│   └── teleop_safety/             # Host
-├── perception/
-│   ├── camera_bringup/            # LXD perception-ai
-│   └── vla_runtime/               # LXD perception-ai
-├── data/
-│   ├── episode_manager/           # LXD data
-│   ├── data_recorder/             # LXD data
-│   └── dataset_tools/             # LXD data (Python CLI)
-└── system/
-    ├── system_bringup/            # full-system launch
-    └── system_config/             # DDS/QoS/LXD profile/udev
+ros2_ws/
+├── upstream.repos                 # openarm_description, openarm_ros2 (openarm_hardware, ...), openarm_can
+├── third_party.repos              # linkerhand-urdf, anvil-openarm, linkerhand-ros2-sdk -> third_party/ (not built)
+└── src/
+    ├── openarm_description/       # upstream: OpenArm model
+    ├── openarm_ros2/              # upstream: openarm_hardware (host, arm CAN driver)
+    ├── openarm_can/               # upstream: Damiao CAN library
+    ├── description/
+    │   ├── openarm_o6_description/    # ✅ host: bimanual arm + O6 URDF, ros2_control config
+    │   └── openarm_moveit_config/     # ⏳ optional
+    ├── hardware/
+    │   ├── openarm_o6_bringup/        # ✅ host: bringup.launch.py, controllers.yaml, go_ready.py
+    │   └── linker_o6_hardware/        # ✅ host: O6 CAN driver + fake_o6.py
+    ├── teleop/
+    │   ├── teleop_msgs/               # ✅ host + LXD
+    │   ├── teleop_safety/             # ✅ host
+    │   ├── teleop_retargeting/        # ✅ LXD teleop
+    │   ├── pico_bridge/               # ✅ LXD teleop (headset verification pending)
+    │   └── manus_bridge/              # ⏳ LXD teleop
+    ├── perception/
+    │   ├── camera_bringup/            # ⏳ LXD perception-ai
+    │   └── vla_runtime/               # ⏳ LXD perception-ai
+    └── data/
+        ├── episode_manager/           # ⏳ LXD data
+        ├── data_recorder/             # ⏳ LXD data
+        └── dataset_tools/             # ⏳ LXD data (Python CLI)
 ```
+
+DDS / LXD profiles / setup scripts live in `system_config/` at the repo root (not a ROS package).
 
 ### 8.6 Implementation Steps
 
@@ -407,7 +413,7 @@ To confirm: `mujoco_ros2_control` availability on Jazzy; combining the OpenARM (
 ### 8.7 Rationale
 1. **Real-time first**: control chain (ros2_control + CAN) stays on the host RT kernel, avoiding container jitter and device access issues.
 2. **Isolation and maintainability**: teleop, AI, and data recording live in separate LXDs that can be upgraded, snapshotted, and rolled back independently; AI model updates do not affect control.
-3. **Intel platform optimization**: OpenVINO runs perception and VLA on iGPU/NPU, keeping CPU P-cores for RT control.
+3. **Intel platform optimization**: OpenVINO runs perception and VLA on iGPU/NPU, keeping a CPU P-core for RT control.
 4. **Data usability**: MCAP preserves full raw data; LeRobot is the official training format, compatible with mainstream IL/VLA models and exportable to OpenX.
 5. **Safety**: dedicated safety layer + E-stop (software stop and motor power cut) + communication timeout for human-in-the-loop teleoperation.
 6. **Extensibility**: unified `teleop_msgs/TeleopAction` interface allows seamless switching between human teleoperation and VLA policy on the same control chain.
