@@ -7,7 +7,7 @@ Reproducible record of what was actually executed on the PTL. Each step notes wh
 |---|---|
 | CPU | Intel Core Ultra X7 368H (Panther Lake) |
 | OS | Ubuntu 24.04.5 LTS |
-| Kernel | 7.0.0-31-generic (RT kernel scripted, not installed yet, see [RT kernel](#rt-kernel-scripted-not-installed-yet)) |
+| Kernel | 6.17.11-intel-ese-experimental-lts-rt (PREEMPT_RT, since 2026-11-30; see [RT kernel](#rt-kernel)) |
 | Intel Robotics AI Suite | 2026.3, `robotics-installer` profile `base`, ROS 2 Jazzy |
 | Date | 2026-11-27 |
 
@@ -107,7 +107,7 @@ Packages by stage:
 | ROS OpenVINO node | debconf `openvino-node/pip-proxy=true`, `openvino-node/models=true`; `ros-jazzy-openvino-node` (downloads ~1 GB demo models to `/opt/openvino_toolkit/models`) | Container (set `models=false` to shrink image) |
 | Robotics SDK | `ros-jazzy-robotics-sdk` | Container |
 | Firmware | `linux-firmware` | **Host-only** |
-| RealSense | `ros-jazzy-librealsense2 librealsense2 librealsense2-dkms` | `librealsense2-dkms` **host-only**; others container |
+| RealSense | `ros-jazzy-librealsense2 librealsense2 librealsense2-dkms` | `librealsense2-dkms` **host-only** (purged later, see [RT kernel](#rt-kernel)); others container |
 | Collaborative SLAM | `ros-jazzy-collab-slam-lze` | Container (not used in this project) |
 | NPU | `intel-level-zero-npu intel-driver-compiler-npu` | Container user space (+ `--device /dev/accel/accel0`); kernel driver is in-tree |
 | NPU udev | `/etc/udev/rules.d/10-intel-vpu.rules`: `SUBSYSTEM=="accel", KERNEL=="accel*", GROUP="render", MODE="0660"` | **Host-only** |
@@ -127,21 +127,66 @@ id                                                      # includes render
 
 Known harmless warnings: `ldconfig: /opt/intel/oneapi/redist/lib/*.so is not a symbolic link`.
 
-### RT kernel (scripted, not installed yet)
+### RT kernel
 
-P2-P4 are being developed with mock hardware and do not need it. The ECI repo added by P0 provides
-`linux-intel-rt-experimental` (6.17.11-intel-ese-experimental-lts-rt).
+The ECI repo added by P0 provides `linux-intel-rt-experimental` (6.17.11-intel-ese-experimental-lts-rt).
+Installed on 2026-11-30.
 
 ```bash
-[ISOL_CPUS=2-3] bash system_config/scripts/p0b_setup_rt_kernel.sh   # then reboot
+[ISOL_CPUS=3] bash system_config/scripts/p0b_setup_rt_kernel.sh   # then reboot
 ```
 
 The script refuses to run with Secure Boot enabled, installs the kernel and `rt-tests`, and writes
 `/etc/default/grub.d/90-rt-kernel.cfg`: RT kernel as default, GRUB menu shown for 5 s, and CPU isolation
-(`isolcpus=nohz,domain,managed_irq`, `nohz_full`, `rcu_nocbs`) on P-cores 2-3 (P-cores are 0-3 on the 368H;
-`ISOL_CPUS=` disables isolation). The generic kernel stays installed; roll back by choosing it under
+(`isolcpus=nohz,domain,managed_irq`, `nohz_full`, `rcu_nocbs`) on P-core 3 (P-cores are 0-3 on the 368H;
+`ISOL_CPUS=` disables isolation). It also enables `rt-cpuidle.service`, which allows only the POLL idle state on
+the isolated cores at boot. The generic kernel stays installed; roll back by choosing it under
 "Advanced options for Ubuntu" or by deleting the drop-in and running `sudo update-grub`. After the reboot, check
 `uname -v` (PREEMPT_RT), `/sys/devices/system/cpu/isolated` and the OpenVINO devices (CPU, GPU, NPU).
+
+`controllers.yaml` sets `cpu_affinity: [3]`: `ros2_control_node` pins only its RT update thread to core 3; its
+other threads (DDS, executors) stay on the non-isolated cores.
+
+Notes from the installation:
+
+- `librealsense2-dkms` (installed by P0) does not build for 6.17 (it never built for the 7.0 generic kernel either).
+  Its DKMS failure aborts the kernel hooks before the initrd is created, so the script now runs
+  `update-initramfs` if the initrd is missing. The package was purged (`sudo apt-get purge librealsense2-dkms`):
+  nothing depends on it, the in-tree `uvcvideo` handles the D400 formats, and the cameras run in LXD with the
+  librealsense user-space (RSUSB) backend. Metadata / hardware timestamps are to be checked with the cameras.
+- `/dev/dri/card1` became `card0`; OpenVINO still reports `['CPU', 'GPU', 'NPU']`.
+
+Verification (2026-11-30):
+
+| Check | Result |
+|---|---|
+| `cyclictest -m -Sp90 -i1000 -D 10m` (14 non-isolated cores, idle) | max 43 us, avg 0-2 us |
+| `cyclictest -m -p90 -i1000 -t2 -a2-3 -D 5m` on the isolated cores, `stress-ng` (cpu/io/vm) on all other cores | max 21 us |
+
+1 kHz `controller_manager` loop, mock hardware, `left_arm_trajectory_controller` periodicity sampled every cycle
+from `/controller_manager/statistics/values` (600k cycles per 10 min run):
+
+| Configuration | Period std | p99.9 | Max period | Periods > 1.1 ms | CM cycle time mean / max |
+|---|---|---|---|---|---|
+| Generic kernel (P2.5, 2 min) | ~0.065 ms | - | ~1.27 ms | - | 70-190 us |
+| RT kernel, not pinned | 0.029 ms | 1.061 ms | 1.224 ms | 14 | 136 / 293 us |
+| Whole process pinned to cores 2-3 (`taskset -a`) | 0.077 ms | 1.109 ms | 1.281 ms | 2018 | 190 / 358 us |
+| RT thread on core 3, C2/C3 disabled there | 0.075 ms | 1.109 ms | 1.218 ms | 2823 | 209 / 374 us |
+| + core 3 locked at max frequency (3 min) | 0.088 ms | 1.131 ms | 1.207 ms | 5938 | 174 / 302 us |
+| **RT thread on core 3, poll-only idle on cores 2-3 (final)** | **0.013 ms** | **1.031 ms** | **1.092 ms** | **0** | **52 / 94 us** |
+| Final, after a reboot (settings applied by the service / `controllers.yaml` only, uptime 8 min) | 0.014 ms | 1.027 ms | 1.067 ms | 0 | 52 / 99 us |
+
+In the first minutes after boot (snapd, LXD and container start-up) 3-minute runs showed 18-22 periods of up to
+1.13 ms; start teleoperation a few minutes after boot. No device interrupts hit core 3 while the loop runs (only
+the local timer); NVMe queue IRQ 149 has effective affinity 3 but fires only for I/O issued from cores 2-3.
+
+Findings: pinning the whole process makes it worse (DDS and executor threads compete with the RT thread on two
+cores without load balancing). With only the RT thread on an isolated core, any C-state on that core (even C1;
+C2 exits in 127 us and C3 in 1048 us on the 368H) causes late cycles and ~4x longer cycle times. CPU frequency is not
+the cause (locking 5 GHz did not help; the final setup uses the default `powersave` governor). The measurements
+above were taken with cores 2-3 isolated; only core 3 is used, so isolation was reduced to core 3 afterwards
+(`isolated` = `3` after reboot, core 2 back to normal C-states; not re-measured). The cost is one P-core
+that never sleeps.
 
 ---
 
@@ -229,7 +274,7 @@ Hardware:
 | Item | Detail |
 |---|---|
 | Arms | Anvil Robotics OpenArm 2.0 ([anvil-robotics/openarm](https://github.com/anvil-robotics/openarm)) = Enactic OpenArm v2.0 design; Damiao motors J1-J7 (DM8009 x2, DM4340 x2, DM4310 x3), same CAN IDs as Enactic (slave 0x01-0x07, master 0x11-0x17) |
-| Arm CAN | candleLight USB-CAN (gs_usb), **classic CAN 1 Mbps** (no CAN-FD) -> `can_fd=false` |
+| Arm CAN | candleLight USB-CAN (gs_usb), **classic CAN 1 Mbps** per the public Anvil repo (no CAN-FD) -> `can_fd=false`; CAN-FD to be confirmed on the delivered hardware (config-only change: `can_fd`, `DataBitRate`/`FDMode`) |
 | Hands | Linker Bot O6 x2, 6 actuated joints each (+5 mimic joints), CAN 1 Mbps ([linkerhand-ros2-sdk](https://github.com/linker-bot/linkerhand-ros2-sdk)) |
 | CAN names | `arm_r`, `arm_l`, `hand_r`, `hand_l` (udev rule by USB serial) |
 
@@ -284,7 +329,7 @@ ros2 launch openarm_o6_bringup bringup.launch.py use_mock_hands:=false      # mo
 ros2 launch openarm_o6_description display.launch.py                  # URDF preview with joint sliders
 ```
 
-Controllers (`controller_manager` `update_rate: 1000`), `mode:=manual` (default):
+Controllers (`controller_manager` `update_rate: 1000`, RT thread pinned to core 3 with `cpu_affinity`), `mode:=manual` (default):
 
 | Controller | Type | State at start | Use |
 |---|---|---|---|
@@ -316,9 +361,9 @@ Teleop mode (P3): `ros2 launch openarm_o6_bringup bringup.launch.py mode:=teleop
 | O6 mimic joints | `rh_index_dip` = 0.89 x `rh_index_mcp_pitch` via `robot_state_publisher` |
 | vcan | `cansend`/`candump` on `arm_r` OK |
 | `SCHED_FIFO` | `Successful set up FIFO RT scheduling policy with priority 50` |
-| 1 kHz loop (generic kernel, 2 min) | controller periodicity avg 1004 Hz, std 65 Hz, min 788 Hz (period max ~1.27 ms); CM cycle total ~70-190 us. Jitter is expected without PREEMPT_RT/isolcpus; re-measure after the RT kernel |
+| 1 kHz loop (generic kernel, 2 min) | controller periodicity avg 1004 Hz, std 65 Hz, min 788 Hz (period max ~1.27 ms); CM cycle total ~70-190 us. Jitter is expected without PREEMPT_RT/isolcpus; see [RT kernel](#rt-kernel) for the RT results |
 
-Loop statistics are read from `/controller_manager/statistics/{names,values}` (`pal_statistics_msgs`, values topic is best-effort QoS).
+Loop statistics are read from `/controller_manager/statistics/{names,values}` (`pal_statistics_msgs`, values topic is best-effort QoS, names topic is transient local).
 
 ### P2.6 O6 driver `linker_o6_hardware`
 
@@ -370,12 +415,12 @@ verify direction and linearity of the mapping per finger; measure the max poll/c
 ### P2.7 Pending (needs hardware)
 
 - Run `can_setup.sh` with real adapters; Anvil motor test (`python -m openarm.damiao.monitor`, [motor-testing.md](https://github.com/anvil-robotics/openarm/blob/main/motor-testing.md)) and zero calibration.
-- Confirm the Anvil arms run with `openarm_hardware` at `can_fd=false` and without the J8 gripper motor (`hand=False`); confirm joint directions/limits (Anvil `openarm2` J6 range is wider than the URDF +-45 deg).
+- Confirm whether the delivered Anvil arms use classic CAN or CAN-FD; confirm they run with `openarm_hardware` and without the J8 gripper motor (`hand=False`); confirm joint directions/limits (Anvil `openarm2` J6 range is wider than the URDF +-45 deg).
   Read `openarm_hardware` activation code first (possible return-to-zero motion on start).
-- Arm CAN bandwidth: 7 motors x (command + reply) per cycle on classic CAN 1 Mbps is ~1.6-1.9 ms, so ~500 Hz per bus is the expected ceiling. Keep `update_rate: 1000` for now and decide after measuring.
+- Arm CAN bandwidth: 7 motors x (command + reply) per cycle on classic CAN 1 Mbps is ~1.6-1.9 ms, so ~500 Hz per bus is the expected ceiling (CAN-FD 5 Mbps data: ~0.7 ms, 1 kHz possible). Keep `update_rate: 1000` for now and decide after measuring.
 - O6: see P2.6 "To do with the real hand".
 - Confirm O6 mounting roll and flange offset, and the arm mounting on the actual stand (URDF uses the Enactic v2 body); RViz check on the desktop.
-- 1 kHz jitter with real CAN after the RT kernel.
+- 1 kHz jitter with real CAN on the RT kernel.
 
 ---
 
@@ -572,7 +617,7 @@ Everything on the host is reproducible from this repo; LXD containers and `/data
 | LXD containers with their state | `lxd_backup.sh export` on the old PTL, `lxd_backup.sh import` on the new one (optional; otherwise P1 rebuilds them) |
 | `/data` (recordings) | `rsync -aP old-ptl:/data/ /data/` or via NAS |
 | CAN names | Same adapters: copy `/etc/udev/rules.d/90-can.rules` and `/etc/systemd/network/10-*.network`; new adapters: run `can_setup.sh` |
-| RT kernel + CPU isolation | `p0b_setup_rt_kernel.sh`, then reboot (not part of `setup_ptl.sh`) |
+| RT kernel + CPU isolation + poll-only idle on RT cores | `p0b_setup_rt_kernel.sh`, then reboot (not part of `setup_ptl.sh`) |
 | BIOS settings | Not scripted |
 | Not migrated | SSH keys, passwordless sudo, hostname/IP |
 
@@ -591,6 +636,7 @@ PROXY=<PROXY> NO_PROXY_EXTRA=<LOCAL_SUBNETS> bash system_config/scripts/setup_pt
 # re-login (render, lxd, realtime groups)
 sudo bash system_config/scripts/can_setup.sh                                          # plug in arm_r, arm_l, hand_r, hand_l
 sudo bash system_config/scripts/lxd_backup.sh import <dir with the exported tar.gz>   # optional
+bash system_config/scripts/p0b_setup_rt_kernel.sh                                     # RT kernel, then reboot
 ```
 
 `setup_ptl.sh` writes one log per step (`~/setup_p0.log`, `~/setup_p1.log`, `~/setup_p2.log`, `~/setup_p4.log`).
@@ -622,3 +668,5 @@ Validated on the current PTL with `--from p2` (P0/P1 already done there); a full
 | Latency probe shows missing samples / 400 ms outliers | A second operator source is still publishing (orphaned `fake_operator` in the container); check `pgrep -fa fake_operator` on host and in LXD |
 | `ros2 run <pkg> <script>.py`: "No executable found" | The script lost its exec bit (copied from Windows) and `--symlink-install` links to the source; `chmod +x` the script |
 | Robot jumps when switching from trajectory back to forward controllers | Fixed by `resync_threshold` in the safety monitor; still release the deadman before running `go_ready.py` |
+| RT kernel install: `run-parts: /etc/kernel/postinst.d/dkms exited with return code 11`, no initrd for the new kernel | A DKMS module (`librealsense2-dkms`) failed to build; `p0b_setup_rt_kernel.sh` now creates the initrd; purge the module if it is not needed |
+| 1 kHz loop has late cycles on the isolated core | The core enters C-states between cycles; `rt-cpuidle.service` must be active (`systemctl is-active rt-cpuidle.service`); pin only the RT thread (`cpu_affinity`), not the whole process |
