@@ -1,8 +1,12 @@
 """Pico 4 Ultra -> /pico/head_pose, /pico/{left,right}_hand_pose via the XRoboToolkit Python SDK.
 
 Wrist poses come from two Pico Motion Trackers (one per wrist, matched by serial number) or,
-for testing without trackers, from the controllers. Not yet verified with a headset.
+for testing without trackers, from the controllers. A tracker that loses tracking (e.g. behind the
+back) keeps returning its last position unchanged, so a wrist pose whose position has not changed
+for `freeze_timeout` seconds is not published; consumers then see it as stale.
 """
+
+import time
 
 import rclpy
 from geometry_msgs.msg import PoseStamped
@@ -20,6 +24,8 @@ class PicoBridge(Node):
         self.convention = p('input_convention', 'openxr').value    # openxr | unity
         self.serial = {'left': p('left_tracker_serial', '').value, 'right': p('right_tracker_serial', '').value}
         rate = p('rate_hz', 90.0).value
+        self.freeze_timeout = p('freeze_timeout', 0.1).value
+        self.last_pos = {}      # side -> (position tuple, monotonic time it last changed)
         if self.convention not in CONVENTIONS:
             raise ValueError(f'input_convention must be one of {list(CONVENTIONS)}')
 
@@ -37,7 +43,15 @@ class PicoBridge(Node):
         if self.xrt.num_motion_data_available() < 2:
             return {}
         poses = dict(zip(self.xrt.get_motion_tracker_serial_numbers(), self.xrt.get_motion_tracker_pose()))
-        return {side: poses[sn] for side, sn in self.serial.items() if sn in poses}
+        poses = {side: poses[sn] for side, sn in self.serial.items() if sn in poses}
+        return {side: pose7 for side, pose7 in poses.items() if not self.frozen(side, pose7)}
+
+    def frozen(self, side, pose7):
+        now, pos = time.monotonic(), tuple(pose7[:3])
+        last = self.last_pos.get(side)
+        if last is None or last[0] != pos:
+            self.last_pos[side] = last = (pos, now)
+        return now - last[1] > self.freeze_timeout
 
     def publish(self, key, pose7, stamp):
         pos, quat = to_ros(pose7, self.convention)

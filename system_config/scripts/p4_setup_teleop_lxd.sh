@@ -22,6 +22,11 @@ rosdep update >/dev/null"
 log "XRoboToolkit Python SDK $XRT_SDK_VERSION"
 in_c "pip3 install -q --break-system-packages xrobotoolkit-sdk==$XRT_SDK_VERSION && python3 -c 'import xrobotoolkit_sdk'"
 
+# The SDK connects to 127.0.0.1:60061 (PC Service gRPC on the host, p4b_setup_xrt_service.sh).
+log "Forward the PC Service gRPC port into $C"
+lxc config device show "$C" < /dev/null | grep -q '^xrt-grpc:' \
+  || lxc config device add "$C" xrt-grpc proxy listen=tcp:127.0.0.1:60061 connect=tcp:127.0.0.1:60061 bind=container < /dev/null
+
 log "Copy sources"
 in_c "rm -rf /root/teleop_ws/src && mkdir -p /root/teleop_ws/src"
 for p in "${PACKAGES[@]}"; do
