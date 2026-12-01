@@ -594,11 +594,44 @@ The in-PTL part uses ~20 ms of the 100 ms end-to-end budget (mostly the 100 Hz r
 
 | Device | Check |
 |---|---|
-| Pico 4 Ultra + 2 Motion Trackers | Install XRoboToolkit (headset app + PC Service on PTL; the Python SDK `xrobotoolkit-sdk==1.1.0` is installed in LXD `teleop` by `p4_setup_teleop_lxd.sh`, its motion tracker API matches `pico_bridge_node`); confirm the serial-number mapping in `pico_bridge_node`; confirm `input_convention`; measure rate/jitter over Wi-Fi 6E |
+| Pico 4 Ultra + 2 Motion Trackers | Verified live (P4.6): serial mapping, `input_convention:=openxr`, ~90 Hz, rotations, tracking-loss handling, facing calibration. Still open: edge-of-area behavior |
 | Foot pedal (optional) | Pick a USB pedal; node publishing `/teleop/deadman` at >= 50 Hz; USB passthrough into LXD `teleop` |
 | Manus | `manus_bridge` with the Manus Linux SDK (ergonomics -> `HandSkeleton`, deg -> rad); dongle passthrough (P1 profile TODO); per-operator calibration |
 | Robot | `translation_scale`, ready pose, workspace box, IK tracking on the real arms |
 | End to end | latency < 100 ms (slow-motion video of operator and robot), pick-and-place |
+
+### P4.6 XRoboToolkit PC Service (host)
+
+The headset app (XRoboToolkit-Unity-Client, an Android APK) runs on the Pico and sends head / controller / tracker
+poses over Wi-Fi to the **PC Service** on the PTL. `xrobotoolkit-sdk` (in LXD `teleop`, used by `pico_bridge`) reads
+them from the PC Service over gRPC.
+
+```bash
+bash system_config/scripts/p4b_setup_xrt_service.sh                 # host: .deb + systemd unit xrt-pc-service
+sudo bash system_config/scripts/p4_setup_teleop_lxd.sh              # adds the LXD proxy device xrt-grpc
+```
+
+| Item | Detail |
+|---|---|
+| Package | `XRoboToolkit_PC_Service_1.0.0_ubuntu_24.04_amd64.deb` (SHA-256 checked), installs to `/opt/apps/roboticsservice/` |
+| Run | `xrt-pc-service.service` (enabled), `RoboticsServiceProcess` with `QT_QPA_PLATFORM=offscreen` (no desktop needed). Only one instance can run, so do not start the desktop launchers (`run*.sh`) at the same time |
+| Ports | TCP `63901` on all interfaces (headset), `127.0.0.1:60061` gRPC (SDK); a UDP port on all interfaces that changes at every start (discovery) |
+| Why on the host | The headset reaches the PTL on its Wi-Fi interface; containers sit behind `lxdbr0` NAT, which blocks the headset and the UDP discovery |
+| SDK link | `xrobotoolkit-sdk` connects to the fixed address `127.0.0.1:60061`, so `p4_setup_teleop_lxd.sh` adds `lxc config device add teleop xrt-grpc proxy listen=tcp:127.0.0.1:60061 connect=tcp:127.0.0.1:60061 bind=container` |
+
+Verification without a headset (2026-12-01): from the container `xrt.init()` prints `server connect`; headset pose and
+tracker count are zero as expected; `pico_bridge_node` starts and publishes `/pico/head_pose` at ~90-100 Hz
+(all-zero poses). Note: the headset app checks its license online on first start, so open it once with Internet
+access before using the isolated Wi-Fi.
+
+Verification with the headset (2026-12-01):
+
+- The app must be in Motion Tracker mode **Object** with TrackerNum 2 and Send on; the tracker count is only reported in that mode.
+- Headset and both trackers update at ~90 Hz; `/pico/*_pose` publish at 90 Hz (max gap 12 ms, std 0.3 ms).
+- Axes with `input_convention:=openxr`: forward +x, left +y, up +z; 90 degree rotations about each axis read back within 10 degrees.
+- Left/right is set by tracker serial number (`left_tracker_serial`, `right_tracker_serial`); confirm by moving one wrist.
+- A tracker that loses tracking (for example behind the back) keeps returning its last position, and the SDK has no validity flag. `pico_bridge_node` therefore stops publishing a wrist whose position has not changed for `freeze_timeout` (0.1 s); publishing resumes about 1 s after the tracker is seen again.
+- `/retarget_node/calibrate` returns the operator yaw; turning 90 degrees left changed it by +88.6 degrees.
 
 ---
 
@@ -614,6 +647,7 @@ Everything on the host is reproducible from this repo; LXD containers and `/data
 | P1 DDS config, LXD, profiles, containers | `p1_setup_lxd.sh` (re-run safe) |
 | P2 workspace, realtime limits | `p2_setup_ws.sh` (re-run safe; upstream versions pinned in `.repos`) |
 | P4 teleop packages in LXD `teleop` | `p4_setup_teleop_lxd.sh` (re-run safe; rebuilds from a fresh copy) |
+| XRoboToolkit PC Service (host) | `p4b_setup_xrt_service.sh` (part of `setup_ptl.sh`, re-run safe) |
 | LXD containers with their state | `lxd_backup.sh export` on the old PTL, `lxd_backup.sh import` on the new one (optional; otherwise P1 rebuilds them) |
 | `/data` (recordings) | `rsync -aP old-ptl:/data/ /data/` or via NAS |
 | CAN names | Same adapters: copy `/etc/udev/rules.d/90-can.rules` and `/etc/systemd/network/10-*.network`; new adapters: run `can_setup.sh` |
@@ -652,6 +686,7 @@ Validated on the current PTL with `--from p2` (P0/P1 already done there); a full
 | Installer TUI hangs over SSH | Use `-auto -profile base -distro jazzy`; `robotics-installer -h` also opens the TUI |
 | `pkill -f robotics-installer` kills your own SSH session | The pattern matches the SSH command line; use `pgrep -a` first and kill by PID |
 | `pgrep -f <name>` wait loop over SSH never ends | It matches its own command line; use `pgrep -f '[n]ame'` |
+| `lxc exec <c> -- bash -c '... pkill -f name ...'` kills its own shell | The pattern also appears in the `bash -c` command line; run `pkill -f '[n]ame'` as a separate `lxc exec` command |
 | Scripts fail with `$'\r': command not found` | Files edited on Windows; run `sed -i 's/\r$//'` on them |
 | `Permission denied` running `./system_config/scripts/*.sh` | Exec bit lost when files are copied/uploaded; `chmod +x system_config/scripts/*.sh` or run with `bash` |
 | Long jobs die when SSH drops | Run with `nohup ... &` and log to a file |
@@ -664,9 +699,3 @@ Validated on the current PTL with `--from p2` (P0/P1 already done there); a full
 | URDF parse error: material not unique | Both O6 URDFs define `silver`/`BlackAccent`; prefixed with `lh_`/`rh_` at build time |
 | `Could not enable FIFO RT scheduling policy` | User not in `realtime` group / no rtprio limit; re-login after `p2_setup_ws.sh` and restart all ROS processes |
 | ROS env missing in `ssh host "..."` commands | `.bashrc` returns early for non-interactive shells; export `ROS_DOMAIN_ID`, `RMW_IMPLEMENTATION`, `CYCLONEDDS_URI` explicitly |
-| ros2_control loads the wrong plugins / "nodes share an exact name" | An orphaned `robot_state_publisher` from a killed launch still publishes the old `/robot_description`; kill leftover `robot_state_publisher`, `ros2_control_node`, `spawner` before relaunching |
-| Latency probe shows missing samples / 400 ms outliers | A second operator source is still publishing (orphaned `fake_operator` in the container); check `pgrep -fa fake_operator` on host and in LXD |
-| `ros2 run <pkg> <script>.py`: "No executable found" | The script lost its exec bit (copied from Windows) and `--symlink-install` links to the source; `chmod +x` the script |
-| Robot jumps when switching from trajectory back to forward controllers | Fixed by `resync_threshold` in the safety monitor; still release the deadman before running `go_ready.py` |
-| RT kernel install: `run-parts: /etc/kernel/postinst.d/dkms exited with return code 11`, no initrd for the new kernel | A DKMS module (`librealsense2-dkms`) failed to build; `p0b_setup_rt_kernel.sh` now creates the initrd; purge the module if it is not needed |
-| 1 kHz loop has late cycles on the isolated core | The core enters C-states between cycles; `rt-cpuidle.service` must be active (`systemctl is-active rt-cpuidle.service`); pin only the RT thread (`cpu_affinity`), not the whole process |
