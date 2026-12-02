@@ -12,7 +12,7 @@ devices:
     source: /dev/accel/accel0
     path: /dev/accel/accel0
     mode: "0666"
-  # RealSense USB passthrough (hot-plug; devices may be absent)
+  # RealSense USB passthrough (attached only when the container starts; devices may be absent)
   rs-d435i:
     type: usb
     vendorid: "8086"
