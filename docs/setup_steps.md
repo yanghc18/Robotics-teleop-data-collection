@@ -258,7 +258,7 @@ Devices:
 |---|---|
 | `perception-ai`: `ls -l /dev/dri /dev/accel` | `card1`, `renderD128`, `accel0` present (device level only; OpenVINO runtime inside the container is verified in P5/P7) |
 | `data`: `df -h /data`, write test | Host NVMe mounted; writable after adding `shift: "true"` |
-| RealSense / Manus USB | Not tested (devices not available yet); RealSense USB entries are hot-plug |
+| RealSense / Manus USB | RealSense: see P4.7 (attached when the container starts, no hot-plug); Manus dongle not tested yet (not available) |
 
 All three containers have snapshot `p1-baseline`.
 
@@ -633,6 +633,28 @@ Verification with the headset (2026-12-01):
 - A tracker that loses tracking (for example behind the back) keeps returning its last position, and the SDK has no validity flag. `pico_bridge_node` therefore stops publishing a wrist whose position has not changed for `freeze_timeout` (0.1 s); publishing resumes about 1 s after the tracker is seen again.
 - `/retarget_node/calibrate` returns the operator yaw; turning 90 degrees left changed it by +88.6 degrees.
 
+### P4.7 RealSense cameras in LXD (RSUSB librealsense)
+
+The cameras reach `perception-ai` through LXD `usb` devices (`/dev/bus/usb` only, no `/dev/video*`). The apt
+(`librealsense2`) and ROS (`ros-jazzy-librealsense2`) packages use the V4L2 backend, so inside the container they report
+"No device detected". `p4c_setup_rsusb.sh` builds librealsense v2.58.4 with `-DFORCE_RSUSB_BACKEND=ON` (libusb only) into
+`/opt/librealsense-rsusb` in the container (same minor version as `ros-jazzy-realsense2-camera` 4.58.x).
+
+```bash
+bash system_config/scripts/p4c_setup_rsusb.sh      # part of setup_ptl.sh; skipped if already built
+sudo lxc exec perception-ai --env LD_LIBRARY_PATH=/opt/librealsense-rsusb/lib --env PYTHONPATH=/opt/librealsense-rsusb/py \
+  -- python3 /path/to/system_config/tests/rs_stream_check.py --secs 20
+```
+
+Results (2026-12-02, D435if + 2x D405, firmware 5.17.x, USB 3.2):
+
+- All three cameras enumerate; each alone and all three together stream depth + color 848x480 at about 30 fps.
+- Frame metadata (`frame_timestamp`, `sensor_timestamp`, `time_of_arrival`, `actual_fps`) is available and the timestamp domain is `global_time`, even without `librealsense2-dkms`.
+- D435if IMU (accel and gyro) delivers about 250 Hz.
+- The PTL has only two USB 3 controllers, so three cameras cannot each have their own; two of them share one.
+- LXD attaches a `usb` device only when the container starts. A camera plugged in later does not appear (and an unplugged one leaves a stale node) until `sudo lxc restart perception-ai`.
+- The USB serial in sysfs (`/sys/bus/usb/devices/*/serial`, used by the LXD `serial` filter) differs from the RealSense serial printed by `rs-enumerate-devices`; match them by the USB port (`physical_port`).
+
 ---
 
 ## Migrating to a new PTL
@@ -648,6 +670,7 @@ Everything on the host is reproducible from this repo; LXD containers and `/data
 | P2 workspace, realtime limits | `p2_setup_ws.sh` (re-run safe; upstream versions pinned in `.repos`) |
 | P4 teleop packages in LXD `teleop` | `p4_setup_teleop_lxd.sh` (re-run safe; rebuilds from a fresh copy) |
 | XRoboToolkit PC Service (host) | `p4b_setup_xrt_service.sh` (part of `setup_ptl.sh`, re-run safe) |
+| RealSense in LXD `perception-ai` | `p4c_setup_rsusb.sh` (part of `setup_ptl.sh`, re-run safe; builds librealsense with the RSUSB backend, takes several minutes). Plug the cameras in before the container starts, or `lxc restart perception-ai` |
 | LXD containers with their state | `lxd_backup.sh export` on the old PTL, `lxd_backup.sh import` on the new one (optional; otherwise P1 rebuilds them) |
 | `/data` (recordings) | `rsync -aP old-ptl:/data/ /data/` or via NAS |
 | CAN names | Same adapters: copy `/etc/udev/rules.d/90-can.rules` and `/etc/systemd/network/10-*.network`; new adapters: run `can_setup.sh` |
@@ -666,14 +689,14 @@ sudo apt-get install -y git
 git clone https://github.com/yanghc18/Robotics-teleop-data-collection.git ~/Robotics-teleop-data-collection
 cd ~/Robotics-teleop-data-collection
 PROXY=<PROXY> NO_PROXY_EXTRA=<LOCAL_SUBNETS> bash system_config/scripts/setup_ptl.sh   # omit PROXY outside the corporate network
-# after a failure: fix, then  bash system_config/scripts/setup_ptl.sh --from p1   (or p2, p4)
+# after a failure: fix, then  bash system_config/scripts/setup_ptl.sh --from p1   (or p2, p4, p4b, p4c)
 # re-login (render, lxd, realtime groups)
 sudo bash system_config/scripts/can_setup.sh                                          # plug in arm_r, arm_l, hand_r, hand_l
 sudo bash system_config/scripts/lxd_backup.sh import <dir with the exported tar.gz>   # optional
 bash system_config/scripts/p0b_setup_rt_kernel.sh                                     # RT kernel, then reboot
 ```
 
-`setup_ptl.sh` writes one log per step (`~/setup_p0.log`, `~/setup_p1.log`, `~/setup_p2.log`, `~/setup_p4.log`).
+`setup_ptl.sh` writes one log per step (`~/setup_p0.log`, `~/setup_p1.log`, `~/setup_p2.log`, `~/setup_p4.log`, `~/setup_p4b.log`, `~/setup_p4c.log`).
 Validated on the current PTL with `--from p2` (P0/P1 already done there); a full run on a clean machine is still to be done.
 
 ---
@@ -699,3 +722,11 @@ Validated on the current PTL with `--from p2` (P0/P1 already done there); a full
 | URDF parse error: material not unique | Both O6 URDFs define `silver`/`BlackAccent`; prefixed with `lh_`/`rh_` at build time |
 | `Could not enable FIFO RT scheduling policy` | User not in `realtime` group / no rtprio limit; re-login after `p2_setup_ws.sh` and restart all ROS processes |
 | ROS env missing in `ssh host "..."` commands | `.bashrc` returns early for non-interactive shells; export `ROS_DOMAIN_ID`, `RMW_IMPLEMENTATION`, `CYCLONEDDS_URI` explicitly |
+| ros2_control loads the wrong plugins / "nodes share an exact name" | An orphaned `robot_state_publisher` from a killed launch still publishes the old `/robot_description`; kill leftover `robot_state_publisher`, `ros2_control_node`, `spawner` before relaunching |
+| Latency probe shows missing samples / 400 ms outliers | A second operator source is still publishing (orphaned `fake_operator` in the container); check `pgrep -fa fake_operator` on host and in LXD |
+| `ros2 run <pkg> <script>.py`: "No executable found" | The script lost its exec bit (copied from Windows) and `--symlink-install` links to the source; `chmod +x` the script |
+| Robot jumps when switching from trajectory back to forward controllers | Fixed by `resync_threshold` in the safety monitor; still release the deadman before running `go_ready.py` |
+| RT kernel install: `run-parts: /etc/kernel/postinst.d/dkms exited with return code 11`, no initrd for the new kernel | A DKMS module (`librealsense2-dkms`) failed to build; `p0b_setup_rt_kernel.sh` now creates the initrd; purge the module if it is not needed |
+| `rs-enumerate-devices` or a ROS node in a container says "No device detected" although `lsusb` shows the camera | The apt / ROS librealsense uses the V4L2 backend and needs `/dev/video*`; use the RSUSB build from `p4c_setup_rsusb.sh` |
+| Camera plugged in after the container started is missing in the container | LXD attaches `usb` devices at container start only; `sudo lxc restart perception-ai` |
+| 1 kHz loop has late cycles on the isolated core | The core enters C-states between cycles; `rt-cpuidle.service` must be active (`systemctl is-active rt-cpuidle.service`); pin only the RT thread (`cpu_affinity`), not the whole process |
