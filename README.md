@@ -2,7 +2,7 @@
 
 Teleoperation and multi-modal data collection platform built on Intel PTL + Intel Robotics AI Suite.
 
-**Workflow:** Pico 4 Ultra (+ Manus Gloves, optional) → Teleoperation → OpenARM 2.0 + Linker Bot O6 → Multi-modal Data Collection → Demonstration Dataset (LeRobot) for Imitation Learning / VLA.
+**Workflow:** Pico 4 Ultra + Manus Gloves → Teleoperation → OpenARM 2.0 + Linker Bot O6 → Multi-modal Data Collection → Demonstration Dataset (LeRobot) for Imitation Learning / VLA.
 
 ## Platform
 
@@ -13,7 +13,7 @@ Teleoperation and multi-modal data collection platform built on Intel PTL + Inte
 | Arms | OpenARM 2.0 x2, Anvil Robotics edition ([anvil-robotics/openarm](https://github.com/anvil-robotics/openarm)), classic CAN 1 Mbps (CAN-FD to be confirmed on delivery) |
 | Hands | Linker Bot O6 x2 (CAN) |
 | XR | Pico 4 Ultra (head) + 2 Pico Motion Trackers (wrists); deadman / clutch from the keyboard (foot pedal optional) |
-| Hand mocap | Manus Gloves (Linux SDK), optional |
+| Hand mocap | Manus Gloves (Linux SDK) |
 | Cameras | RealSense D435i (head), RealSense D405 x2 (wrists) |
 | Containers | LXD Hybrid (Host + LXD) |
 
@@ -108,16 +108,16 @@ sudo lxc exec teleop -- bash -c 'source /root/teleop_ws/install/setup.bash; ros2
 | Phase | Description | Status |
 |---|---|---|
 | P0 | Platform setup (Intel Robotics AI Suite Getting Started) | Done; PREEMPT_RT kernel installed, 1 kHz loop (mock) std 0.013 ms, no period > 1.1 ms in 10 min |
-| P1 | LXD containers and DDS networking | Done; RealSense USB passthrough verified (Manus dongle optional, not tested) |
+| P1 | LXD containers and DDS networking | Done; RealSense USB passthrough verified (Manus dongle passthrough pending hardware) |
 | P2 | Hardware drivers | Done with mock hardware and simulated O6 on vcan; real-hardware validation pending |
 | P3 | Safety layer | Done with mock hardware (acceptance test passed); real-arm tests pending (hardware e-stop button optional) |
-| P4 | Teleoperation (Pico + Manus) | Retargeting chain done with a simulated operator (in-PTL latency ~18 ms); Pico headset + 2 trackers verified live (~90 Hz); `manus_bridge` pending (optional) |
+| P4 | Teleoperation (Pico + Manus) | Retargeting chain done with a simulated operator (in-PTL latency ~18 ms); Pico headset + 2 trackers verified live (~90 Hz); `manus_bridge` and the Manus dongle passthrough pending hardware |
 | P5 | Perception and recording (+ MuJoCo digital twin after hardware validation) | Not started; RealSense cameras verified (3 cameras ~30 fps in LXD) |
 | P6 | Dataset tools (MCAP to LeRobot) | Not started |
 | P7 | AI closed loop (optional) | Not started |
 | P8 | Documentation and delivery | Not started |
 
-Available hardware: the PTL, Pico 4 Ultra with 2 Motion Trackers, RealSense D435i + D405 x2. Pending: OpenArm, Linker O6 (and optionally Manus). Software integration proceeds with mock hardware first.
+Available hardware: the PTL, Pico 4 Ultra with 2 Motion Trackers, RealSense D435i + D405 x2. Pending: OpenArm, Linker O6, Manus Gloves. Software integration proceeds with mock hardware first.
 
 ## Acknowledgements
 
