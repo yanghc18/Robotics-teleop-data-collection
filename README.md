@@ -124,5 +124,3 @@ Available hardware: the PTL, Pico 4 Ultra with 2 Motion Trackers, RealSense D435
 ## Acknowledgements
 
 Built on [anvil-robotics/openarm](https://github.com/anvil-robotics/openarm) (OpenArm 2.0), [linkerhand-ros2-sdk](https://github.com/linker-bot/linkerhand-ros2-sdk), [XRoboToolkit](https://github.com/XR-Robotics) and [librealsense](https://github.com/IntelRealSense/librealsense).
-
-Formerly named `intel-teleop-data-collection`.
