@@ -26,10 +26,12 @@ flowchart LR
   TEL -->|/teleop_action| SAF[host: teleop_safety<br/>+ ros2_control 1 kHz]
   SAF -->|SocketCAN| HW[OpenArm x2 + O6 x2]
   CAM[RealSense x3] -->|USB passthrough| PER[LXD perception-ai]
-  PER --> DAT[LXD data<br/>recording, dataset tools]
+  PER -.->|images, IMU| DAT[LXD data<br/>recorder: MCAP on /data<br/>dataset tools]
+  SAF -.->|joint states, motor current / temp| DAT
+  TEL -.->|teleop action, Pico / Manus poses| DAT
 ```
 
-The host runs the real-time part (ros2_control, safety monitor, CAN, PC Service); containers run teleoperation, perception and data tools. DDS (Cyclone) connects host and containers over `lxdbr0`.
+Solid arrows are the control path; dashed arrows are the recording path (`data_recorder` and `episode_manager`, planned in P5). The host runs the real-time part (ros2_control, safety monitor, CAN, PC Service); containers run teleoperation, perception and data tools. DDS (Cyclone) connects host and containers over `lxdbr0`.
 
 ## Requirements
 
