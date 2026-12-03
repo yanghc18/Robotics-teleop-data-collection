@@ -1,13 +1,69 @@
 #!/usr/bin/env bash
 # Bring up the 4 CAN buses (all classic CAN 1 Mbps): arm_r/arm_l = Anvil OpenArm 2.0, hand_r/hand_l = Linker O6.
-# Usage: sudo ./can_setup.sh            # real USB-CAN adapters (first run: plug in one by one when prompted)
-#        sudo ./can_setup.sh --virtual  # vcan interfaces with the same names, for testing without hardware
+# The ros2_control stack runs in the LXD 'control' container, so with --lxd the interfaces are handed to it
+# (LXD nic type 'physical': an interface leaves the host while the container runs). Without --lxd they stay on the host.
+# Usage: sudo ./can_setup.sh                    # real USB-CAN adapters on the host (first run: plug in one by one when prompted)
+#        sudo ./can_setup.sh --virtual          # vcan interfaces on the host, for testing without hardware
+#        sudo ./can_setup.sh --lxd              # real adapters: host udev names, then pass them to the control container
+#        sudo ./can_setup.sh --virtual --lxd    # vcan interfaces inside the control container (host untouched)
+# With --lxd the container cannot start while a listed adapter is missing; use --virtual --lxd, or remove the nic devices
+# (lxc config device remove control <iface>) when working without hardware. bitrate/up inside the container
+# (can-up.service) is untested with real adapters.
 set -euo pipefail
 
 IFACES=(arm_r arm_l hand_r hand_l)
+C=control
+SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
 ANVIL_SETUP="$(cd "$(dirname "$0")/../.." && pwd)/ros2_ws/third_party/anvil-openarm/scripts/setup_can.sh"
+VIRTUAL=0
+LXD=0
+for a in "$@"; do
+  case "$a" in
+    --virtual) VIRTUAL=1 ;;
+    --lxd) LXD=1 ;;
+    *) sed -n '3,9p' "$0" >&2; exit 1 ;;
+  esac
+done
 
-if [[ "${1:-}" == "--virtual" ]]; then
+if [ "$LXD" -eq 1 ]; then
+  # Kernel modules are loaded by the host; the container only creates / uses the interfaces.
+  modprobe can_raw
+  [ "$VIRTUAL" -eq 1 ] && modprobe vcan
+  lxc info "$C" >/dev/null 2>&1 || { echo "container '$C' missing (run P1)" >&2; exit 1; }
+  if [ "$VIRTUAL" -eq 0 ]; then
+    # Anvil's script: persistent names via udev (USB serial) + systemd-networkd at 1 Mbps.
+    bash "$ANVIL_SETUP" "${IFACES[@]}"
+    for i in "${IFACES[@]}"; do
+      lxc config device show "$C" | grep -q "^$i:" \
+        || lxc config device add "$C" "$i" nic nictype=physical parent="$i" name="$i"
+    done
+  fi
+  lxc file push "$SCRIPTS/can_up.sh" "$C/usr/local/sbin/can-up" --mode 755 < /dev/null
+  lxc exec "$C" -- bash -c "cat > /etc/systemd/system/can-up.service <<'EOF'
+[Unit]
+Description=Bring up CAN interfaces
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/can-up
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload && systemctl enable can-up.service" < /dev/null
+  if [ "$VIRTUAL" -eq 1 ]; then
+    lxc exec "$C" -- touch /etc/can-up.virtual < /dev/null
+  else
+    lxc exec "$C" -- rm -f /etc/can-up.virtual < /dev/null
+  fi
+  lxc restart "$C"
+  sleep 3
+  lxc exec "$C" -- ip -brief link show < /dev/null | grep -E "^($(IFS='|'; echo "${IFACES[*]}"))\b"
+  exit 0
+fi
+
+if [ "$VIRTUAL" -eq 1 ]; then
   modprobe vcan
   for i in "${IFACES[@]}"; do
     ip link show "$i" &>/dev/null || ip link add dev "$i" type vcan

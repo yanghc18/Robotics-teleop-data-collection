@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Provision a new PTL with the whole host setup: P0 platform -> P1 LXD + DDS -> P2 ROS 2 workspace -> P4 teleop container
-# -> P4b XRoboToolkit PC Service -> P4c RSUSB librealsense in perception-ai.
+# Provision a new PTL with the whole host setup: P0 platform -> P1 LXD + DDS -> P2c control container (ros2_control stack)
+# -> P4 teleop container -> P4b XRoboToolkit PC Service -> P4c RSUSB librealsense in perception-ai.
+# The optional host ROS 2 workspace (P2) is only built with HOST_WS=1.
 # Run as the normal user from the repo root (needs sudo):
-#   [PROXY=http://host:port NO_PROXY_EXTRA=<subnets>] bash system_config/scripts/setup_ptl.sh [--from p0|p1|p2|p4|p4b|p4c]
+#   [PROXY=http://host:port NO_PROXY_EXTRA=<subnets>] [HOST_WS=1] bash system_config/scripts/setup_ptl.sh [--from p0|p1|p2|p2c|p4|p4b|p4c]
 # Each step is idempotent; after a failure, fix the cause and re-run with --from <step>.
 set -eo pipefail
 
 SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
 FROM=p0
-[ "${1:-}" = "--from" ] && FROM="${2:?--from needs p0|p1|p2|p4|p4b|p4c}"
+[ "${1:-}" = "--from" ] && FROM="${2:?--from needs p0|p1|p2|p2c|p4|p4b|p4c}"
 
 run_step() {
   local step="$1"; shift
@@ -22,7 +23,12 @@ run_step p0 "$SCRIPTS/p0_setup_platform.sh"
 # P1 reads the proxy from the environment written by P0.
 set -a; . /etc/environment; set +a
 run_step p1 sudo -E "$SCRIPTS/p1_setup_lxd.sh"
-run_step p2 "$SCRIPTS/p2_setup_ws.sh"
+if [ "${HOST_WS:-0}" = 1 ]; then
+  run_step p2 "$SCRIPTS/p2_setup_ws.sh"
+else
+  echo "--- skip p2 (host workspace; HOST_WS=1 builds it)"
+fi
+run_step p2c sudo bash "$SCRIPTS/p2c_setup_control_lxd.sh"
 run_step p4 sudo bash "$SCRIPTS/p4_setup_teleop_lxd.sh"
 run_step p4b "$SCRIPTS/p4b_setup_xrt_service.sh"
 run_step p4c "$SCRIPTS/p4c_setup_rsusb.sh"
@@ -30,8 +36,10 @@ run_step p4c "$SCRIPTS/p4c_setup_rsusb.sh"
 cat <<'EOF'
 
 Host setup done. Remaining manual steps:
-  1. Re-login (groups: render, lxd, realtime).
-  2. CAN adapters: sudo ./system_config/scripts/can_setup.sh   (plug in arm_r, arm_l, hand_r, hand_l when asked)
+  1. Re-login (groups: render, lxd).
+  2. CAN adapters: sudo ./system_config/scripts/can_setup.sh --lxd   (plug in arm_r, arm_l, hand_r, hand_l when asked;
+     --virtual --lxd for vcan without hardware)
   3. Optional: restore LXD containers / data from the old PTL (see docs/setup_steps.md, "Migrating to a new PTL").
-  4. Before real hardware: RT kernel, bash system_config/scripts/p0b_setup_rt_kernel.sh, then reboot.
+  4. Before real hardware: RT kernel, bash system_config/scripts/p0b_setup_rt_kernel.sh, then reboot (the control
+     container needs the same core numbers as ISOL_CPUS / cpu_affinity; see CONTROL_CPUS in p2c_setup_control_lxd.sh).
 EOF

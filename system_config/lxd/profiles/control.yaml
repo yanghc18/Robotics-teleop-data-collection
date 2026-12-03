@@ -1,0 +1,9 @@
+description: RT control container (ros2_control, safety monitor, hardware drivers); needs lxd_pin_cpuset.sh for the isolated RT core
+config:
+  limits.memory: 4GiB
+  limits.kernel.rtprio: "99"
+  limits.kernel.memlock: unlimited
+devices: {}
+# CAN interfaces are passed with a per-instance nic device, e.g.
+#   lxc config device add control arm_r nic nictype=physical parent=arm_r name=arm_r
+# (the container does not start while a parent interface is missing)

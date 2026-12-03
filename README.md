@@ -15,7 +15,7 @@ Teleoperation and multi-modal data collection platform built on Intel PTL + Inte
 | XR | Pico 4 Ultra (head) + 2 Pico Motion Trackers (wrists); deadman / clutch from the keyboard (foot pedal optional) |
 | Hand mocap | Manus Gloves (Linux SDK) |
 | Cameras | RealSense D435i (head), RealSense D405 x2 (wrists) |
-| Containers | LXD Hybrid (Host + LXD) |
+| Containers | LXD Hybrid: the host keeps the RT kernel, CPU isolation, CAN adapters, Wi-Fi, USB and the XRoboToolkit PC Service; ros2_control, teleoperation, perception and data tools run in four LXD containers |
 
 ## Architecture
 
@@ -23,15 +23,18 @@ Teleoperation and multi-modal data collection platform built on Intel PTL + Inte
 flowchart LR
   XR[Pico headset + trackers] -->|Wi-Fi| PCS[XRoboToolkit PC Service<br/>host]
   PCS -->|gRPC proxy| TEL[LXD teleop<br/>pico_bridge, retargeting]
-  TEL -->|/teleop_action| SAF[host: teleop_safety<br/>+ ros2_control 1 kHz]
-  SAF -->|SocketCAN| HW[OpenArm x2 + O6 x2]
+  TEL -->|/teleop_action| CTL[LXD control<br/>teleop_safety + ros2_control 1 kHz<br/>RT thread on the isolated core]
+  CTL -->|SocketCAN, nic passthrough| HW[OpenArm x2 + O6 x2]
   CAM[RealSense x3] -->|USB passthrough| PER[LXD perception-ai]
   PER -.->|images, IMU| DAT[LXD data<br/>recorder: MCAP on /data<br/>dataset tools]
-  SAF -.->|joint states, motor current / temp| DAT
+  CTL -.->|joint states, motor current / temp| DAT
   TEL -.->|teleop action, Pico / Manus poses| DAT
+  subgraph HOST[Host: PREEMPT_RT kernel, isolcpus, CAN adapters, Wi-Fi, USB, LXD]
+    PCS
+  end
 ```
 
-Solid arrows are the control path; dashed arrows are the recording path (`data_recorder` and `episode_manager`, planned in P5). The host runs the real-time part (ros2_control, safety monitor, CAN, PC Service); containers run teleoperation, perception and data tools. DDS (Cyclone) connects host and containers over `lxdbr0`.
+Solid arrows are the control path; dashed arrows are the recording path (`data_recorder` and `episode_manager`, planned in P5). The host provides only the real-time kernel, the isolated core, the CAN adapters, Wi-Fi, USB and the PC Service (the headset reaches the PTL on its Wi-Fi interface). `ros2_control`, the safety monitor and the drivers run in the LXD `control` container: its RT thread (`SCHED_FIFO`) is pinned to the isolated core, and the CAN interfaces are passed in as LXD `nic` devices. Containers talk over Cyclone DDS on `lxdbr0`.
 
 ## Requirements
 
@@ -45,18 +48,18 @@ Solid arrows are the control path; dashed arrows are the recording path (`data_r
 | Path | Content |
 |---|---|
 | [docs/](docs) | Plan, setup steps and test reports |
-| [system_config/](system_config) | Cyclone DDS, LXD preseed/profiles, setup scripts (new-PTL provisioning, RT kernel, LXD, CAN, ROS 2 workspaces, XRoboToolkit PC Service, RealSense), `tests/` (device checks) |
-| [ros2_ws/](ros2_ws) | ROS 2 workspace: own packages in `src/`, upstream sources pinned in `upstream.repos` / `third_party.repos` |
+| [system_config/](system_config) | Cyclone DDS, LXD preseed/profiles, setup scripts (new-PTL provisioning, RT kernel, LXD, control container, CAN, XRoboToolkit PC Service, RealSense), `tests/` (device and RT checks) |
+| [ros2_ws/](ros2_ws) | ROS 2 workspace: own packages in `src/`, upstream sources pinned in `upstream.repos` / `third_party.repos` (built inside the `control` container) |
 
 ROS 2 packages:
 
 | Package | Runs in | Purpose |
 |---|---|---|
-| `openarm_o6_description` | host | URDF: bimanual OpenARM 2.0 + Linker O6 hands |
-| `openarm_o6_bringup` | host | ros2_control bringup (mock or real hardware; `mode:=manual` / `mode:=teleop`), `go_ready.py` |
-| `linker_o6_hardware` | host | ros2_control plugin for the O6 over SocketCAN, plus a CAN simulator |
-| `teleop_safety` | host | 500 Hz safety monitor: e-stop, deadman, command timeout, joint/velocity/workspace limits |
-| `teleop_msgs` | host + LXD | `TeleopAction`, `SafetyState`, `HandSkeleton` |
+| `openarm_o6_description` | LXD `control` | URDF: bimanual OpenARM 2.0 + Linker O6 hands |
+| `openarm_o6_bringup` | LXD `control` | ros2_control bringup (mock or real hardware; `mode:=manual` / `mode:=teleop`), `go_ready.py` |
+| `linker_o6_hardware` | LXD `control` | ros2_control plugin for the O6 over SocketCAN, plus a CAN simulator |
+| `teleop_safety` | LXD `control` | 500 Hz safety monitor: e-stop, deadman, command timeout, joint/velocity/workspace limits |
+| `teleop_msgs` | LXD `control` + `teleop` | `TeleopAction`, `SafetyState`, `HandSkeleton` |
 | `teleop_retargeting` | LXD `teleop` | Wrist poses -> arm IK (clutch-relative), glove -> O6 fingers; simulated operator and latency probe |
 | `pico_bridge` | LXD `teleop` | Pico 4 Ultra / Motion Trackers via XRoboToolkit -> ROS poses |
 
@@ -73,18 +76,17 @@ New PTL (Ubuntu 24.04):
 ```bash
 git clone https://github.com/yanghc18/Robotics-teleop-data-collection.git ~/Robotics-teleop-data-collection
 cd ~/Robotics-teleop-data-collection
-[PROXY=http://host:port] bash system_config/scripts/setup_ptl.sh   # P0 platform, P1 LXD, P2 workspace, P4 teleop container, P4b PC Service, P4c RealSense (RSUSB)
+[PROXY=http://host:port] bash system_config/scripts/setup_ptl.sh   # P0 platform, P1 LXD + DDS, P2c control container, P4 teleop container, P4b PC Service, P4c RealSense (RSUSB)
 bash system_config/scripts/p0b_setup_rt_kernel.sh                  # PREEMPT_RT kernel, core 3 isolated for the 1 kHz loop, then reboot
 ```
 
-After a failed step, fix the cause and re-run with `setup_ptl.sh --from <p0|p1|p2|p4|p4b|p4c>`. Re-login afterwards (groups) and run `system_config/scripts/can_setup.sh` when the CAN adapters are connected.
+After a failed step, fix the cause and re-run with `setup_ptl.sh --from <p0|p1|p2|p2c|p4|p4b|p4c>`. Re-login afterwards (groups) and run `sudo system_config/scripts/can_setup.sh --lxd` when the CAN adapters are connected. `HOST_WS=1` additionally builds the optional ROS 2 workspace on the host (P2).
 
-Run with mock hardware and a simulated operator:
+Run with mock hardware and a simulated operator (nothing starts automatically):
 
 ```bash
-source ros2_ws/install/setup.bash
-ros2 launch openarm_o6_bringup bringup.launch.py mode:=teleop   # host: ros2_control + safety monitor
-ros2 run openarm_o6_bringup go_ready.py                          # host: ready pose
+sudo lxc exec control -- bash -ic 'ros2 launch openarm_o6_bringup bringup.launch.py mode:=teleop'   # control: ros2_control + safety monitor
+sudo lxc exec control -- bash -ic 'ros2 run openarm_o6_bringup go_ready.py'                          # control: ready pose
 sudo lxc exec teleop -- bash -c 'source /root/teleop_ws/install/setup.bash; ros2 launch teleop_retargeting teleop.launch.py fake_operator:=true'
 ```
 
@@ -92,14 +94,17 @@ sudo lxc exec teleop -- bash -c 'source /root/teleop_ws/install/setup.bash; ros2
 
 | Check | How | Expected |
 |---|---|---|
-| Safety layer | `ros2 run teleop_safety safety_test.py` (mock hardware) | all 7 tests pass |
-| 1 kHz loop | see the RT kernel section in [docs/setup_steps.md](docs/setup_steps.md) | std ~0.013 ms, no period > 1.1 ms in 10 min |
+| Safety layer | `ros2 run teleop_safety safety_test.py` (mock hardware, in `control`) | all 7 tests pass (passed on the host before the move to LXD; not re-run in `control` yet) |
+| 1 kHz loop | see the RT kernel section in [docs/setup_steps.md](docs/setup_steps.md); `system_config/tests/cm_period_check.py` inside `control` with `mode:=manual` | std ~0.011 ms, max period ~1.15 ms in 10 min (mock); the host-only baseline was std 0.013 ms, max 1.09 ms |
 | RealSense in LXD | `system_config/tests/rs_stream_check.py` inside `perception-ai` (usage in [docs/setup_steps.md](docs/setup_steps.md), P4.7) | all cameras listed, ~30 fps each, metadata present |
 | Pico + trackers | `pico_bridge_node` with the headset (P4.6) | poses at ~90 Hz |
 
 ## Known Limitations
 
 - RealSense cameras are attached to `perception-ai` only when the container starts; after plugging a camera run `sudo lxc restart perception-ai`.
+- The CAN interfaces are handed to `control` as LXD `nic` devices: the container does not start while an adapter is missing, and after re-plugging one it needs `sudo lxc restart control`. bitrate / up inside the container (`can-up.service`) is untested with real adapters.
+- LXD does not give isolated cores to a container; `lxd_pin_cpuset.sh` (a systemd service) grants them. `cpu_affinity: [N]` in `controllers.yaml` needs the container to see more than N CPUs, so the cpuset is `0-N`.
+- In `control` the 1 kHz loop has a slightly heavier tail than on the bare host (max ~1.15 ms vs ~1.09 ms; 0.1% of periods above 1.1 ms in a not directly comparable run). A process holding `/dev/cpu_dma_latency` is not set up yet.
 - The apt / ROS librealsense packages cannot see the cameras in LXD (V4L2 backend); `p4c_setup_rsusb.sh` builds the RSUSB backend instead.
 - The PTL has two USB 3 controllers, so three cameras cannot each have their own.
 - Arms and hands are not connected yet: CAN (classic vs FD) and the real-hardware tests are pending.
@@ -110,9 +115,9 @@ sudo lxc exec teleop -- bash -c 'source /root/teleop_ws/install/setup.bash; ros2
 | Phase | Description | Status |
 |---|---|---|
 | P0 | Platform setup (Intel Robotics AI Suite Getting Started) | Done; PREEMPT_RT kernel installed, 1 kHz loop (mock) std 0.013 ms, no period > 1.1 ms in 10 min |
-| P1 | LXD containers and DDS networking | Done; RealSense USB passthrough verified (Manus dongle passthrough pending hardware) |
-| P2 | Hardware drivers | Done with mock hardware and simulated O6 on vcan; real-hardware validation pending |
-| P3 | Safety layer | Done with mock hardware (acceptance test passed); real-arm tests pending (hardware e-stop button optional) |
+| P1 | LXD containers and DDS networking | Done (`control`, `teleop`, `perception-ai`, `data`); RealSense USB passthrough verified (Manus dongle passthrough pending hardware) |
+| P2 | Hardware drivers | Done with mock hardware and simulated O6 on vcan, running in LXD `control`; real-hardware validation pending |
+| P3 | Safety layer | Done with mock hardware (acceptance test passed on the host; not re-run in `control`); real-arm tests pending (hardware e-stop button optional) |
 | P4 | Teleoperation (Pico + Manus) | Retargeting chain done with a simulated operator (in-PTL latency ~18 ms); Pico headset + 2 trackers verified live (~90 Hz); `manus_bridge` and the Manus dongle passthrough pending hardware |
 | P5 | Perception and recording (+ MuJoCo digital twin after hardware validation) | Not started; RealSense cameras verified (3 cameras ~30 fps in LXD) |
 | P6 | Dataset tools (MCAP to LeRobot) | Not started |

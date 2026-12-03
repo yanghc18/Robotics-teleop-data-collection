@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# P1: LXD Hybrid setup (host DDS config + 3 LXD containers with ROS2 Jazzy).
+# P1: LXD Hybrid setup (host DDS config + 4 LXD containers with ROS2 Jazzy: control, teleop, perception-ai, data).
 # Run on PTL from the repo root: sudo -E ./system_config/scripts/p1_setup_lxd.sh
+# ONLY="control" provisions just the listed containers (host DDS, LXD and profiles are always applied).
 set -euo pipefail
 
 CFG_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-CONTAINERS=(teleop perception-ai data)
+CONTAINERS=(control teleop perception-ai data)
+[ -n "${ONLY:-}" ] && read -ra CONTAINERS <<< "$ONLY"
 ROS_DOMAIN_ID=42
 PROXY="${https_proxy:-}"
 NO_PROXY_LIST="${no_proxy:-localhost,127.0.0.1}"
@@ -46,7 +48,7 @@ if [ -n "$PROXY" ]; then
 fi
 
 log "LXD profiles"
-for p in ros2-base teleop perception-ai data; do
+for p in ros2-base control teleop perception-ai data; do
   lxc profile show "$p" >/dev/null 2>&1 || lxc profile create "$p"
   lxc profile edit "$p" < "$CFG_DIR/lxd/profiles/$p.yaml"
 done

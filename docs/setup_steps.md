@@ -9,6 +9,7 @@ Reproducible record of what was actually executed on the PTL. Each step notes wh
 | OS | Ubuntu 24.04.5 LTS |
 | Kernel | 6.17.11-intel-ese-experimental-lts-rt (PREEMPT_RT, since 2026-11-30; see [RT kernel](#rt-kernel)) |
 | Intel Robotics AI Suite | 2026.3, `robotics-installer` profile `base`, ROS 2 Jazzy |
+| Architecture | `ros2_control`, the safety monitor and the drivers run in the LXD container `control` (since 2026-12-03); the host provides the RT kernel, CPU isolation, CAN adapters, Wi-Fi, USB and the XRoboToolkit PC Service (see [P2.2](#p22-build-lxd-control)) |
 | Date | 2026-11-27 |
 
 ---
@@ -145,7 +146,8 @@ the isolated cores at boot. The generic kernel stays installed; roll back by cho
 `uname -v` (PREEMPT_RT), `/sys/devices/system/cpu/isolated` and the OpenVINO devices (CPU, GPU, NPU).
 
 `controllers.yaml` sets `cpu_affinity: [3]`: `ros2_control_node` pins only its RT update thread to core 3; its
-other threads (DDS, executors) stay on the non-isolated cores.
+other threads (DDS, executors) stay on the non-isolated cores. The measurements below were taken with
+`ros2_control_node` on the bare host; since 2026-12-03 it runs in the LXD `control` container (RT results in P2.2).
 
 Notes from the installation:
 
@@ -200,6 +202,7 @@ All files are in [`system_config/`](../system_config):
 | `dds/cyclonedds_lxd.xml` | Cyclone DDS inside containers, interface `eth0` |
 | `lxd/preseed.yaml` | `lxdbr0` 10.100.0.1/24 (NAT, no IPv6), 100 GiB btrfs pool `default` |
 | `lxd/profiles/ros2-base.yaml` | `ROS_DOMAIN_ID=42`, `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`, `CYCLONEDDS_URI`, read-only mount of `/etc/cyclonedds/lxd` |
+| `lxd/profiles/control.yaml` | 4 GiB, `limits.kernel.rtprio=99`, `limits.kernel.memlock=unlimited` (RT control container; CAN interfaces are added per instance, see P2.3) |
 | `lxd/profiles/teleop.yaml` | 8 GiB; Manus dongle USB passthrough (TODO: vendor/product id) |
 | `lxd/profiles/perception-ai.yaml` | 24 GiB, `security.nesting=true`, `gpu` device, NPU `unix-char /dev/accel/accel0`, USB D435i `8086:0b3a`, D405 `8086:0b5b` |
 | `lxd/profiles/data.yaml` | 8 GiB, host `/data` mounted at `/data` with `shift: "true"` |
@@ -214,13 +217,15 @@ sudo -E ./system_config/scripts/p1_setup_lxd.sh 2>&1 | tee ~/p1_setup.log
 newgrp lxd   # or re-login, to use lxc without sudo
 ```
 
+`ONLY="control"` provisions just the listed containers (host DDS, LXD and the profiles are always applied).
+
 ### P1.2 What the script does
 
 1. **Host**: install `ros-jazzy-rmw-cyclonedds-cpp`; install DDS XMLs to `/etc/cyclonedds/{host,lxd}/cyclonedds.xml`;
    replace `ROS_DOMAIN_ID` in `~/.bashrc` with a `# teleop-ros-env` block (domain 42, Cyclone DDS, host XML); create `/data`.
 2. **LXD**: set snap proxy, `snap install lxd`, add user to `lxd` group, `lxd init --preseed`, set `core.proxy_*`.
-3. **Profiles**: create/update `ros2-base`, `teleop`, `perception-ai`, `data`.
-4. **Containers** `teleop`, `perception-ai`, `data` (`ubuntu:24.04`, profiles `default` + `ros2-base` + own):
+3. **Profiles**: create/update `ros2-base`, `control`, `teleop`, `perception-ai`, `data`.
+4. **Containers** `control`, `teleop`, `perception-ai`, `data` (`ubuntu:24.04`, profiles `default` + `ros2-base` + own):
    - apt proxy + `/etc/environment` proxy
    - push host `/etc/apt/sources.list.d/ros2.sources` (key is inline)
    - `apt-get upgrade`, install `ros-jazzy-ros-base ros-jazzy-rmw-cyclonedds-cpp ros-jazzy-demo-nodes-cpp`
@@ -260,7 +265,7 @@ Devices:
 | `data`: `df -h /data`, write test | Host NVMe mounted; writable after adding `shift: "true"` |
 | RealSense / Manus USB | RealSense: see P4.7 (attached when the container starts, no hot-plug); Manus dongle not tested yet (not available) |
 
-All three containers have snapshot `p1-baseline`.
+All containers have snapshot `p1-baseline` (`control` since 2026-12-03).
 
 ---
 
@@ -290,43 +295,65 @@ The ROS 2 workspace is `ros2_ws/` in this repo:
 | `src/hardware/openarm_o6_bringup` | `controllers.yaml` + `bringup.launch.py` |
 | `src/hardware/linker_o6_hardware` | ros2_control `SystemInterface` for the O6 over SocketCAN (see P2.6) + `fake_o6.py` simulator |
 
-### P2.2 Build
+### P2.2 Build (LXD `control`)
+
+Since 2026-12-03 the workspace is built and run inside the LXD container `control` (profile `control.yaml`), not on the host.
 
 ```bash
 cd ~/Robotics-teleop-data-collection
-./system_config/scripts/p2_setup_ws.sh 2>&1 | tee ~/p2_setup.log
+sudo -E ONLY=control ./system_config/scripts/p1_setup_lxd.sh            # creates the container (part of setup_ptl.sh)
+sudo ./system_config/scripts/p2c_setup_control_lxd.sh 2>&1 | tee ~/p2c_setup.log
 ```
 
-The script:
+`p2c_setup_control_lxd.sh`:
 
-1. Installs `python3-colcon-common-extensions python3-rosdep python3-vcstool can-utils ros-jazzy-joint-state-publisher-gui ros-jazzy-rqt-joint-trajectory-controller ros-jazzy-rqt-controller-manager`; `rosdep init/update`.
-   (`ros-jazzy-moveit` was also installed on the PTL for P4.)
-2. Creates group `realtime` with `/etc/security/limits.d/90-realtime.conf` (`rtprio 99`, `memlock unlimited`) and adds the user (re-login needed) so `ros2_control_node` can use `SCHED_FIFO`. **Host-only.**
-3. `vcs import` both `.repos` files; `touch third_party/COLCON_IGNORE`.
-4. `rosdep install --from-paths src --ignore-src -y -r` (pulls `ros-jazzy-zed-description` among others).
-5. `colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release`.
+1. `lxd_pin_cpuset.sh control=0-3`: installs a small systemd service (`lxd-pin-cpuset`) that writes the CPU set of the container's cgroup. LXD gives a container only the non-isolated CPUs (`limits.cpu` and `raw.lxc` do not change that), so without it core 3 is unusable inside. The set must be `0-N` for `cpu_affinity: [N]`: `ros2_control` rejects a core number that is not below the CPU count the container sees (`Invalid core numbers ['3'] ... The system has 2 cores` with `2-3`).
+2. Installs `git build-essential can-utils iproute2 python3-colcon-common-extensions python3-rosdep python3-vcstool ros-jazzy-ros2controlcli`; `rosdep init/update`.
+3. Copies `openarm_o6_description`, `openarm_o6_bringup`, `linker_o6_hardware`, `teleop_msgs`, `teleop_safety` and both `.repos` files into `/root/control_ws`; `vcs import --skip-existing` into `src/` and `third_party/` (`touch third_party/COLCON_IGNORE`). Upstream clones are kept on re-runs.
+4. `rosdep install` for `openarm_o6_bringup` and `teleop_safety` and their dependencies only (`colcon list --packages-up-to`; the upstream repos also hold Gazebo / MoveIt packages with very large dependencies), skipping the GUI-only keys `rviz2 rqt_joint_trajectory_controller`. `openarm_description` still pulls in `ros_gz` (Gazebo), which makes this step take about 10 minutes.
+5. `colcon build --packages-up-to openarm_o6_bringup teleop_safety --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release` (8 packages), `source` line in `/root/.bashrc`, snapshot `p2c-control`.
 
-Dockerfile equivalent: `FROM ros:jazzy-ros-base`, same apt packages, `COPY ros2_ws`, `vcs import`, `rosdep install`, `colcon build`;
-run with `--network host --cap-add SYS_NICE --ulimit rtprio=99 --ulimit memlock=-1` (CAN is a host netdev, so the control container needs host networking).
+Nothing starts automatically; launch from the host with `sudo lxc exec control -- bash -ic '...'` (P2.4).
+
+The optional host workspace (`p2_setup_ws.sh`, `HOST_WS=1` in `setup_ptl.sh`) is kept as a fallback until the real arms are validated: it installs `python3-colcon-common-extensions python3-rosdep python3-vcstool can-utils ros-jazzy-joint-state-publisher-gui ros-jazzy-rqt-joint-trajectory-controller ros-jazzy-rqt-controller-manager`, creates the group `realtime` (`/etc/security/limits.d/90-realtime.conf`, re-login needed), imports the `.repos` files, runs `rosdep install` and `colcon build`. Do not run both stacks at the same time (same DDS domain, same CAN interfaces).
+
+Docker equivalent of `control`: `FROM ros:jazzy-ros-base`, same apt packages, `COPY ros2_ws`, `vcs import`, `rosdep install`, `colcon build`; run with `--cap-add SYS_NICE --ulimit rtprio=99 --ulimit memlock=-1 --cpuset-cpus 0-3` and move the CAN interfaces into the container network namespace (or use `--network host`).
+
+#### RT behavior in LXD (measured 2026-12-03)
+
+| Check | Result |
+|---|---|
+| `SCHED_FIFO` | `limits.kernel.rtprio=99` + `memlock=unlimited` in the profile; `chrt -f 80` works in the unprivileged container and `ros2_control_node` logs `Successful set up FIFO RT scheduling policy with priority 50` |
+| RT thread | `ps -eLo psr,cls,rtprio,comm`: `ros2_control_node` RT thread `FF 50` on core 3; with cpuset `0-3` only that thread (plus kernel threads) runs on core 3, the other container threads stay on cores 0-2 |
+| `cyclictest -m -p90 -i1000 -a 3 -t 1 -D 60`, core 3 | host: max 6-8 us (it writes `/dev/cpu_dma_latency=0`). Container: max 109-153 us, ~1-4 % of the samples above 50 us. Cause: the container does not see `/dev/cpu_dma_latency`, so the other cores may enter deep C-states; on the host with the PM QoS value relaxed (`--latency=1000000`) the same spikes appear (max 140 us, 2453 samples above 10 us). Container and host are equivalent under the same PM QoS |
+| 1 kHz loop, `mode:=manual`, mock, 600k cycles (`system_config/tests/cm_period_check.py`) | container: std 0.0108 ms, p99.9 1.0995 ms, max 1.152 ms, 576 periods > 1.1 ms (0.096 %), CM `total_time` mean 39.6 us / max 80.8 us. Host baseline (RT section above): std 0.013 ms, p99.9 1.031 ms, max 1.092 ms, 0 periods > 1.1 ms, 52 / 94 us. The runs were not under the same conditions (the host baseline was taken on an idle machine right after setup; the container run after 23 h uptime with the other containers running) |
+| Not done | Holding `/dev/cpu_dma_latency` (passing the device into the container) to remove the tail |
+
+`mode:=teleop` leaves the trajectory controllers inactive, so they report no periodicity; measure with `mode:=manual`.
 
 ### P2.3 CAN interfaces
 
 ```bash
-sudo ./system_config/scripts/can_setup.sh --virtual   # vcan arm_r/arm_l/hand_r/hand_l (no hardware)
-sudo ./system_config/scripts/can_setup.sh             # real adapters: Anvil setup_can.sh asks to plug them in one by one,
-                                                      # writes /etc/udev/rules.d/90-can.rules + systemd-networkd 1 Mbps
+sudo ./system_config/scripts/can_setup.sh --virtual --lxd   # vcan arm_r/arm_l/hand_r/hand_l inside the control container (no hardware)
+sudo ./system_config/scripts/can_setup.sh --lxd             # real adapters: Anvil setup_can.sh asks to plug them in one by one,
+                                                            # writes /etc/udev/rules.d/90-can.rules + systemd-networkd 1 Mbps on the host,
+                                                            # then passes them to the control container
+sudo ./system_config/scripts/can_setup.sh [--virtual]       # without --lxd: the interfaces stay on the host (host workspace)
 ```
 
-**Host-only** (udev, kernel netdev). Plug order on first run: right arm, left arm, right hand, left hand.
+The adapters (`gs_usb`) are kernel network devices, so they cannot be passed as USB devices: the host keeps the udev names (`90-can.rules`, by USB serial) and the modules (`can`, `can_raw`, `vcan`), and LXD moves each interface into the container with a `nic` device of type `physical` (`lxc config device add control arm_r nic nictype=physical parent=arm_r name=arm_r`). `can-up.service` in the container (`/usr/local/sbin/can-up`, from `can_up.sh`) sets 1 Mbps and brings the interfaces up at every container start. Plug order on first run: right arm, left arm, right hand, left hand.
+
+Checked 2026-12-03 with vcan: creating vcan inside the container works (`cansend` / `candump`); a host vcan passed with `nic physical` leaves the host, appears renamed in the container and returns to the host when the container stops; the container does not start while the parent interface is missing (`Parent device ... does not exist`), so work without hardware with `--virtual --lxd`. Not verified with real adapters: that the bitrate survives the move and `can-up.service` brings the buses up; after re-plugging an adapter the container needs `sudo lxc restart control` (same as the cameras).
 
 ### P2.4 Run
 
+All `ros2` commands of the control stack run inside the container (`sudo lxc exec control -- bash -ic '<command>'`; `-i` loads the workspace from `.bashrc`). The examples below omit the prefix.
+
 ```bash
-source ros2_ws/install/setup.bash
-ros2 launch openarm_o6_bringup bringup.launch.py                       # mock (default), add rviz:=true on the desktop
+ros2 launch openarm_o6_bringup bringup.launch.py                       # mock (default); rviz:=true needs a GUI, not available in the headless container
 ros2 launch openarm_o6_bringup bringup.launch.py use_mock_hardware:=false   # real arms + real O6
 ros2 launch openarm_o6_bringup bringup.launch.py use_mock_hands:=false      # mock arms + real (or fake) O6
-ros2 launch openarm_o6_description display.launch.py                  # URDF preview with joint sliders
+ros2 launch openarm_o6_description display.launch.py                  # URDF preview with joint sliders (needs a GUI)
 ```
 
 Controllers (`controller_manager` `update_rate: 1000`, RT thread pinned to core 3 with `cpu_affinity`), `mode:=manual` (default):
@@ -348,7 +375,7 @@ ros2 action send_goal /left_arm_trajectory_controller/follow_joint_trajectory co
 
 Teleop mode (P3): `ros2 launch openarm_o6_bringup bringup.launch.py mode:=teleop` activates the forward controllers instead and starts `safety_monitor_node`.
 
-### P2.5 Verification (mock, 2026-11-27)
+### P2.5 Verification (mock, 2026-11-27, on the host before the stack moved to LXD)
 
 | Check | Result |
 |---|---|
@@ -431,7 +458,7 @@ Packages:
 | Package | Content |
 |---|---|
 | `src/teleop/teleop_msgs` | `TeleopAction` (deadman + joint targets for left/right arm and hand), `SafetyState` |
-| `src/teleop/teleop_safety` | `safety_monitor_node` (C++, host, 500 Hz), `config/safety.yaml`, `scripts/safety_test.py` (acceptance test), unit tests |
+| `src/teleop/teleop_safety` | `safety_monitor_node` (C++, LXD `control`, 500 Hz), `config/safety.yaml`, `scripts/safety_test.py` (acceptance test), unit tests |
 
 Data flow (`mode:=teleop`):
 
@@ -464,6 +491,8 @@ Controller-level changes for P3: one `JointStateBroadcaster` per hardware compon
 The software e-stop is a controlled stop (hold position). It does not replace the hardware e-stop that cuts motor power.
 
 ### P3.2 Run
+
+Inside the `control` container (`sudo lxc exec control -- bash -ic '<command>'`):
 
 ```bash
 ros2 launch openarm_o6_bringup bringup.launch.py mode:=teleop          # + use_mock_hardware:=false on the real robot
@@ -530,8 +559,8 @@ ros2 topic pub -r 50 /teleop/deadman std_msgs/msg/Bool "{data: true}"   # runnin
 | `teleop_msgs` | both | + `HandSkeleton` (glove joint names and angles) |
 | `teleop_retargeting` | LXD `teleop` | `retarget_node` (arm IK + clutch, O6 finger map), `fake_operator`, `latency_probe`, `config/retarget.yaml`, `config/hand_map.yaml` |
 | `pico_bridge` | LXD `teleop` | `pico_bridge_node` (XRoboToolkit Python SDK -> poses), `xr_frames.py` (OpenXR / Unity -> ROS frame conversion) |
-| `openarm_o6_bringup` | host | + `go_ready.py`: move both arms to a ready pose with the trajectory controllers, then restore the forward controllers |
-| `teleop_safety` | host | + `resync_threshold`: while a group is held, its output follows the measured position if the robot was moved by something else (controller switch, sag), so switching back never jumps; + per-group `max_start_error` (hands 2.0 rad) |
+| `openarm_o6_bringup` | LXD `control` | + `go_ready.py`: move both arms to a ready pose with the trajectory controllers, then restore the forward controllers |
+| `teleop_safety` | LXD `control` | + `resync_threshold`: while a group is held, its output follows the measured position if the robot was moved by something else (controller switch, sag), so switching back never jumps; + per-group `max_start_error` (hands 2.0 rad) |
 
 Topics:
 
@@ -560,14 +589,14 @@ Topics:
 ### P4.3 Build and run
 
 ```bash
-# Host (P2 workspace): builds teleop_* as well
-bash system_config/scripts/p2_setup_ws.sh
+# LXD control container: builds the control workspace (includes teleop_msgs / teleop_safety), see P2.2
+sudo bash system_config/scripts/p2c_setup_control_lxd.sh
 # LXD teleop container: copies teleop_msgs / teleop_retargeting / pico_bridge, rosdep (pinocchio), colcon, snapshot p4-teleop
 sudo bash system_config/scripts/p4_setup_teleop_lxd.sh
 
-# Run (mock hardware)
-ros2 launch openarm_o6_bringup bringup.launch.py mode:=teleop          # host
-ros2 run openarm_o6_bringup go_ready.py                                  # host; deadman released
+# Run (mock hardware; nothing starts automatically)
+sudo lxc exec control -- bash -ic 'ros2 launch openarm_o6_bringup bringup.launch.py mode:=teleop'
+sudo lxc exec control -- bash -ic 'ros2 run openarm_o6_bringup go_ready.py'            # deadman released
 sudo lxc exec teleop -- bash -c 'source /root/teleop_ws/install/setup.bash; ros2 launch teleop_retargeting teleop.launch.py fake_operator:=true'
 ```
 
@@ -666,14 +695,14 @@ Everything on the host is reproducible from this repo; LXD containers and `/data
 | Item | Method |
 |---|---|
 | P0 platform (proxy, apt, Intel Robotics AI Suite) | `p0_setup_platform.sh` (re-run safe; uses `-resume` if a previous installer state exists) |
-| P1 DDS config, LXD, profiles, containers | `p1_setup_lxd.sh` (re-run safe) |
-| P2 workspace, realtime limits | `p2_setup_ws.sh` (re-run safe; upstream versions pinned in `.repos`) |
+| P1 DDS config, LXD, profiles, containers | `p1_setup_lxd.sh` (re-run safe; `ONLY="control"` for one container) |
+| P2c control workspace and RT CPU grant in LXD `control` | `p2c_setup_control_lxd.sh` (re-run safe; builds in the container, installs the `lxd-pin-cpuset` service; `CONTROL_CPUS` must match the isolated core of the new machine, see P2.2). The optional host workspace is `p2_setup_ws.sh` (`HOST_WS=1`) |
 | P4 teleop packages in LXD `teleop` | `p4_setup_teleop_lxd.sh` (re-run safe; rebuilds from a fresh copy) |
 | XRoboToolkit PC Service (host) | `p4b_setup_xrt_service.sh` (part of `setup_ptl.sh`, re-run safe) |
 | RealSense in LXD `perception-ai` | `p4c_setup_rsusb.sh` (part of `setup_ptl.sh`, re-run safe; builds librealsense with the RSUSB backend, takes several minutes). Plug the cameras in before the container starts, or `lxc restart perception-ai` |
 | LXD containers with their state | `lxd_backup.sh export` on the old PTL, `lxd_backup.sh import` on the new one (optional; otherwise P1 rebuilds them) |
 | `/data` (recordings) | `rsync -aP old-ptl:/data/ /data/` or via NAS |
-| CAN names | Same adapters: copy `/etc/udev/rules.d/90-can.rules` and `/etc/systemd/network/10-*.network`; new adapters: run `can_setup.sh` |
+| CAN names | Same adapters: copy `/etc/udev/rules.d/90-can.rules` and `/etc/systemd/network/10-*.network`; new adapters: run `can_setup.sh --lxd` (hands the interfaces to `control`) |
 | RT kernel + CPU isolation + poll-only idle on RT cores | `p0b_setup_rt_kernel.sh`, then reboot (not part of `setup_ptl.sh`) |
 | BIOS settings | Not scripted |
 | Not migrated | SSH keys, passwordless sudo, hostname/IP |
@@ -689,15 +718,15 @@ sudo apt-get install -y git
 git clone https://github.com/yanghc18/Robotics-teleop-data-collection.git ~/Robotics-teleop-data-collection
 cd ~/Robotics-teleop-data-collection
 PROXY=<PROXY> NO_PROXY_EXTRA=<LOCAL_SUBNETS> bash system_config/scripts/setup_ptl.sh   # omit PROXY outside the corporate network
-# after a failure: fix, then  bash system_config/scripts/setup_ptl.sh --from p1   (or p2, p4, p4b, p4c)
-# re-login (render, lxd, realtime groups)
-sudo bash system_config/scripts/can_setup.sh                                          # plug in arm_r, arm_l, hand_r, hand_l
+# after a failure: fix, then  bash system_config/scripts/setup_ptl.sh --from p1   (or p2, p2c, p4, p4b, p4c)
+# re-login (render, lxd groups)
+sudo bash system_config/scripts/can_setup.sh --lxd                                    # plug in arm_r, arm_l, hand_r, hand_l (--virtual --lxd without hardware)
 sudo bash system_config/scripts/lxd_backup.sh import <dir with the exported tar.gz>   # optional
 bash system_config/scripts/p0b_setup_rt_kernel.sh                                     # RT kernel, then reboot
 ```
 
-`setup_ptl.sh` writes one log per step (`~/setup_p0.log`, `~/setup_p1.log`, `~/setup_p2.log`, `~/setup_p4.log`, `~/setup_p4b.log`, `~/setup_p4c.log`).
-Validated on the current PTL with `--from p2` (P0/P1 already done there); a full run on a clean machine is still to be done.
+`setup_ptl.sh` writes one log per step (`~/setup_p0.log`, `~/setup_p1.log`, `~/setup_p2c.log`, `~/setup_p4.log`, `~/setup_p4b.log`, `~/setup_p4c.log`; `~/setup_p2.log` with `HOST_WS=1`).
+Validated on the current PTL with `--from p2` before the control container existed; `p1` (`ONLY=control`) followed by `p2c` was re-run from a freshly deleted `control` container on 2026-12-03 (about 6.5 min for `p1` and 12 min for `p2c`, including Gazebo packages pulled in by `openarm_description`; 8 packages built, mock bringup activated all 8 trajectory and state-broadcaster controllers, RT thread SCHED_FIFO 50 on core 3). A full `setup_ptl.sh` run on a clean machine is still to be done.
 
 ---
 
@@ -720,7 +749,11 @@ Validated on the current PTL with `--from p2` (P0/P1 already done there); a full
 | `colcon build` fails on `linkerhand_O30i_right.urdf` (catkin not found) | colcon scans `third_party/`; add `third_party/COLCON_IGNORE` |
 | `rosdep install` fails with "does not follow naming conventions" | Keep `linkerhand-urdf` outside `src/` |
 | URDF parse error: material not unique | Both O6 URDFs define `silver`/`BlackAccent`; prefixed with `lh_`/`rh_` at build time |
-| `Could not enable FIFO RT scheduling policy` | User not in `realtime` group / no rtprio limit; re-login after `p2_setup_ws.sh` and restart all ROS processes |
+| `Could not enable FIFO RT scheduling policy` | No rtprio limit. In `control` check the profile (`limits.kernel.rtprio`, `ulimit -r` inside); with the optional host workspace the user must be in the `realtime` group (re-login after `p2_setup_ws.sh`); restart all ROS processes |
+| `Unable to set the CPU affinity: Invalid core numbers ['3'] ... The system has 2 cores` | The container sees fewer CPUs than `cpu_affinity` needs; the cpuset must be `0-N` (`lxd_pin_cpuset.sh control=0-3`) |
+| `taskset -c 3` fails in a container (`Invalid argument`) | LXD excludes isolated cores from the container's cpuset; check `systemctl is-active lxd-pin-cpuset` and `cat /sys/fs/cgroup/lxc.payload.control/cpuset.cpus` |
+| `control` does not start: `Parent device "arm_r" does not exist` | A CAN `nic` device is configured but the adapter is not plugged in; plug it in, or `lxc config device remove control <iface>` / use `can_setup.sh --virtual --lxd` |
+| cyclictest in a container shows 60-150 us spikes the host does not | `/dev/cpu_dma_latency` is not visible in the container, so the other cores may enter deep C-states; the host shows the same with a relaxed PM QoS value |
 | ROS env missing in `ssh host "..."` commands | `.bashrc` returns early for non-interactive shells; export `ROS_DOMAIN_ID`, `RMW_IMPLEMENTATION`, `CYCLONEDDS_URI` explicitly |
 | ros2_control loads the wrong plugins / "nodes share an exact name" | An orphaned `robot_state_publisher` from a killed launch still publishes the old `/robot_description`; kill leftover `robot_state_publisher`, `ros2_control_node`, `spawner` before relaunching |
 | Latency probe shows missing samples / 400 ms outliers | A second operator source is still publishing (orphaned `fake_operator` in the container); check `pgrep -fa fake_operator` on host and in LXD |
