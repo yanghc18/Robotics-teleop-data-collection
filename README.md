@@ -21,20 +21,38 @@ Teleoperation and multi-modal data collection platform built on Intel PTL + Inte
 
 ```mermaid
 flowchart LR
-  XR[Pico headset + trackers] -->|Wi-Fi| PCS[XRoboToolkit PC Service<br/>host]
-  PCS -->|gRPC proxy| TEL[LXD teleop<br/>pico_bridge, retargeting]
+  XR[Pico headset + trackers] -->|Wi-Fi| PCS[XRoboToolkit PC Service]
+  MAN[Manus gloves + dongle] -->|USB| USB[USB ports]
+  CAM[RealSense x3] -->|USB| USB
+  PCS -->|gRPC proxy| TEL[LXD teleop<br/>pico_bridge, manus_bridge, retargeting]
+  USB -->|dongle passthrough| TEL
+  USB -->|camera passthrough| PER[LXD perception-ai]
   TEL -->|/teleop_action| CTL[LXD control<br/>teleop_safety + ros2_control 1 kHz<br/>RT thread on the isolated core]
-  CTL -->|SocketCAN, nic passthrough| HW[OpenArm x2 + O6 x2]
-  CAM[RealSense x3] -->|USB passthrough| PER[LXD perception-ai]
+  CTL -->|SocketCAN arm_r / arm_l, nic passthrough| ARM[OpenArm 2.0 x2]
+  CTL -->|SocketCAN hand_r / hand_l, nic passthrough| HAND[Linker O6 hands x2]
   PER -.->|images, IMU| DAT[LXD data<br/>recorder: MCAP on /data<br/>dataset tools]
   CTL -.->|joint states, motor current / temp| DAT
   TEL -.->|teleop action, Pico / Manus poses| DAT
+  DAT ~~~ ARM
+  DAT ~~~ HAND
+  subgraph DEV[Teleop device]
+    XR
+    MAN
+    CAM
+  end
   subgraph HOST[Host: PREEMPT_RT kernel, isolcpus, CAN adapters, Wi-Fi, USB, LXD]
     PCS
+    USB
+  end
+  subgraph LXD[4 LXD containers, Cyclone DDS on lxdbr0]
+    CTL
+    TEL
+    PER
+    DAT
   end
 ```
 
-Solid arrows are the control path; dashed arrows are the recording path (`data_recorder` and `episode_manager`, planned in P5). The host provides only the real-time kernel, the isolated core, the CAN adapters, Wi-Fi, USB and the PC Service (the headset reaches the PTL on its Wi-Fi interface). `ros2_control`, the safety monitor and the drivers run in the LXD `control` container: its RT thread (`SCHED_FIFO`) is pinned to the isolated core, and the CAN interfaces are passed in as LXD `nic` devices. Containers talk over Cyclone DDS on `lxdbr0`.
+Solid arrows are the control path; dashed arrows are the recording path (`data_recorder` and `episode_manager`, planned in P5). The frame groups the four LXD containers: `control`, `teleop`, `perception-ai` and `data`. `manus_bridge` and the Manus dongle passthrough are pending hardware. The host provides only the real-time kernel, the isolated core, the CAN adapters, Wi-Fi, USB and the PC Service (the headset reaches the PTL on its Wi-Fi interface). `ros2_control`, the safety monitor and the drivers run in the LXD `control` container: its RT thread (`SCHED_FIFO`) is pinned to the isolated core, and the CAN interfaces are passed in as LXD `nic` devices. Containers talk over Cyclone DDS on `lxdbr0`.
 
 ## Requirements
 
