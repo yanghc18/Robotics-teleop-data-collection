@@ -8,7 +8,7 @@
 #        sudo ./can_setup.sh --virtual --lxd    # vcan interfaces inside the control container (host untouched)
 # With --lxd the container cannot start while a listed adapter is missing; use --virtual --lxd, or remove the nic devices
 # (lxc config device remove control <iface>) when working without hardware. bitrate/up inside the container
-# (can-up.service) is untested with real adapters.
+# (can-up.service) was verified with one real adapter (the left O6 hand, 2026-12-10).
 set -euo pipefail
 
 IFACES=(arm_r arm_l hand_r hand_l)

@@ -41,6 +41,8 @@ for p in teleop_msgs teleop_safety; do
   lxc file push -r "$REPO/ros2_ws/src/teleop/$p" "$C$WS/src/teleop/" < /dev/null
 done
 lxc file push "$REPO/ros2_ws/upstream.repos" "$REPO/ros2_ws/third_party.repos" "$C$WS/" < /dev/null
+# Files from the GitHub API keep no exec bit; ros2 run needs it on the scripts.
+in_c "chmod +x $WS/src/hardware/*/scripts/*.py $WS/src/teleop/*/scripts/*.py 2>/dev/null || true"
 
 log "Upstream sources"
 in_c "cd $WS && touch third_party/COLCON_IGNORE \

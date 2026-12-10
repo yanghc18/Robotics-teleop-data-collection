@@ -120,7 +120,7 @@ sudo lxc exec teleop -- bash -c 'source /root/teleop_ws/install/setup.bash; ros2
 ## Known Limitations
 
 - RealSense cameras are attached to `perception-ai` only when the container starts; after plugging a camera run `sudo lxc restart perception-ai`.
-- The CAN interfaces are handed to `control` as LXD `nic` devices: the container does not start while an adapter is missing, and after re-plugging one it needs `sudo lxc restart control`. bitrate / up inside the container (`can-up.service`) is untested with real adapters.
+- The CAN interfaces are handed to `control` as LXD `nic` devices: the container does not start while an adapter is missing, and after re-plugging one it needs `sudo lxc restart control`. bitrate / up inside the container (`can-up.service`) was verified with one real adapter (the left O6 hand); the other adapters are not tested yet.
 - LXD does not give isolated cores to a container; `lxd_pin_cpuset.sh` (a systemd service) grants them. `cpu_affinity: [N]` in `controllers.yaml` needs the container to see more than N CPUs, so the cpuset is `0-N`.
 - In `control` the 1 kHz loop has a slightly heavier tail than on the bare host (max ~1.15 ms vs ~1.09 ms; 0.1% of periods above 1.1 ms in a not directly comparable run). A process holding `/dev/cpu_dma_latency` is not set up yet.
 - The apt / ROS librealsense packages cannot see the cameras in LXD (V4L2 backend); `p4c_setup_rsusb.sh` builds the RSUSB backend instead.

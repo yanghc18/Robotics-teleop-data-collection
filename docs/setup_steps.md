@@ -341,9 +341,9 @@ sudo ./system_config/scripts/can_setup.sh --lxd             # real adapters: Anv
 sudo ./system_config/scripts/can_setup.sh [--virtual]       # without --lxd: the interfaces stay on the host (host workspace)
 ```
 
-The adapters (`gs_usb`) are kernel network devices, so they cannot be passed as USB devices: the host keeps the udev names (`90-can.rules`, by USB serial) and the modules (`can`, `can_raw`, `vcan`), and LXD moves each interface into the container with a `nic` device of type `physical` (`lxc config device add control arm_r nic nictype=physical parent=arm_r name=arm_r`). `can-up.service` in the container (`/usr/local/sbin/can-up`, from `can_up.sh`) sets 1 Mbps and brings the interfaces up at every container start. Plug order on first run: right arm, left arm, right hand, left hand.
+The adapters (`gs_usb` for the candleLight arm adapters, `peak_usb` for the one seen with the left O6 hand) are kernel network devices, so they cannot be passed as USB devices: the host keeps the udev names (`90-can.rules`, by USB serial) and the modules (`can`, `can_raw`, `vcan`), and LXD moves each interface into the container with a `nic` device of type `physical` (`lxc config device add control arm_r nic nictype=physical parent=arm_r name=arm_r`). `can-up.service` in the container (`/usr/local/sbin/can-up`, from `can_up.sh`) sets 1 Mbps and brings the interfaces up at every container start. Plug order on first run: right arm, left arm, right hand, left hand.
 
-Checked 2026-12-03 with vcan: creating vcan inside the container works (`cansend` / `candump`); a host vcan passed with `nic physical` leaves the host, appears renamed in the container and returns to the host when the container stops; the container does not start while the parent interface is missing (`Parent device ... does not exist`), so work without hardware with `--virtual --lxd`. Not verified with real adapters: that the bitrate survives the move and `can-up.service` brings the buses up; after re-plugging an adapter the container needs `sudo lxc restart control` (same as the cameras).
+Checked 2026-12-03 with vcan: creating vcan inside the container works (`cansend` / `candump`); a host vcan passed with `nic physical` leaves the host, appears renamed in the container and returns to the host when the container stops; the container does not start while the parent interface is missing (`Parent device ... does not exist`), so work without hardware with `--virtual --lxd`. Not verified with the arm adapters yet. Verified 2026-12-10 with the left O6 hand adapter (it is handled by the `peak_usb` driver, classic CAN only, bitrate 1 Mbps, no FD timing): the bitrate is correct after the move into the container and `can-up.service` brings it up; after re-plugging an adapter the container needs `sudo lxc restart control` (same as the cameras).
 
 ### P2.4 Run
 
@@ -374,6 +374,8 @@ ros2 action send_goal /left_arm_trajectory_controller/follow_joint_trajectory co
 ```
 
 Teleop mode (P3): `ros2 launch openarm_o6_bringup bringup.launch.py mode:=teleop` activates the forward controllers instead and starts `safety_monitor_node`.
+
+O6 demo: `ros2 run openarm_o6_bringup o6_count.py --side left` (or `right` / `both`) shows the finger-counting gestures 1 to 5 with the hand trajectory controllers (`--sequence 5,4,3,2,1`, `--stroke`, `--hold`, `--curl`). A full finger stroke takes the real O6 about 1 s at its maximum speed (measured 2026-12-10, about 220 raw steps/s), so `--stroke` below roughly 0.8 s is not reached.
 
 ### P2.5 Verification (mock, 2026-11-27, on the host before the stack moved to LXD)
 
