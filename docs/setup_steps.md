@@ -343,7 +343,55 @@ sudo ./system_config/scripts/can_setup.sh [--virtual]       # without --lxd: the
 
 The adapters (`gs_usb` for the candleLight arm adapters, `peak_usb` for the one seen with the left O6 hand) are kernel network devices, so they cannot be passed as USB devices: the host keeps the udev names (`90-can.rules`, by USB serial) and the modules (`can`, `can_raw`, `vcan`), and LXD moves each interface into the container with a `nic` device of type `physical` (`lxc config device add control arm_r nic nictype=physical parent=arm_r name=arm_r`). `can-up.service` in the container (`/usr/local/sbin/can-up`, from `can_up.sh`) sets 1 Mbps and brings the interfaces up at every container start. Plug order on first run: right arm, left arm, right hand, left hand.
 
-Checked 2026-12-03 with vcan: creating vcan inside the container works (`cansend` / `candump`); a host vcan passed with `nic physical` leaves the host, appears renamed in the container and returns to the host when the container stops; the container does not start while the parent interface is missing (`Parent device ... does not exist`), so work without hardware with `--virtual --lxd`. Not verified with the arm adapters yet. Verified 2026-12-10 with the left O6 hand adapter (it is handled by the `peak_usb` driver, classic CAN only, bitrate 1 Mbps, no FD timing): the bitrate is correct after the move into the container and `can-up.service` brings it up; after re-plugging an adapter the container needs `sudo lxc restart control` (same as the cameras).
+Checked 2026-12-03 with vcan: creating vcan inside the container works (`cansend` / `candump`); a host vcan passed with `nic physical` leaves the host, appears renamed in the container and returns to the host when the container stops; the container does not start while the parent interface is missing (`Parent device ... does not exist`), so work without hardware with `--virtual --lxd`. The arm adapters were set up on the host on 2026-12-15 (P2.3a: names by USB serial, 1 Mbps); their hand-over to the container is not verified yet. Verified 2026-12-10 with the left O6 hand adapter (it is handled by the `peak_usb` driver, classic CAN only, bitrate 1 Mbps, no FD timing): the bitrate is correct after the move into the container and `can-up.service` brings it up; after re-plugging an adapter the container needs `sudo lxc restart control` (same as the cameras).
+
+#### P2.3a `gs_usb` driver for the arm adapters (out-of-tree DKMS, 2026-12-15)
+
+The arm adapters are candleLight-type USB-CAN devices (`lsusb`: `1d50:606f`, product `canable2 gs_usb`) and need the `gs_usb` kernel module. The Intel RT kernel (`6.17.11-intel-ese-experimental-lts-rt`) is built without `CONFIG_CAN_GS_USB`, so the adapter shows in `lsusb` but no CAN interface appears. The module is built from the matching upstream kernel source with DKMS (rebuilt automatically on kernel updates).
+
+Automated: `sudo bash system_config/scripts/p0c_setup_gs_usb.sh` does steps 1-6 below (no-op if the module already exists; `can_setup.sh` runs it for real adapters). Steps 7-8 (naming) are done by `can_setup.sh` through Anvil's `setup_can.sh`, or by hand as described. The manual procedure:
+
+1. Confirm the problem: `lsusb | grep 1d50:606f` shows the adapter, `modinfo gs_usb` fails (`Module gs_usb not found`), and `grep CONFIG_CAN_GS_USB /boot/config-$(uname -r)` shows `# CONFIG_CAN_GS_USB is not set`. Needs `dkms` and the kernel headers (`/lib/modules/$(uname -r)/build` must exist).
+2. Download the one source file for the running kernel version (here `6.17.11`; behind a corporate proxy use the proxy from P0.1):
+   ```bash
+   VER=6.17.11
+   D=/usr/src/gs_usb-$VER
+   sudo mkdir -p $D
+   curl -sSf -o /tmp/gs_usb.c "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain/drivers/net/can/usb/gs_usb.c?h=v$VER"
+   grep -q MODULE_LICENSE /tmp/gs_usb.c && sudo cp /tmp/gs_usb.c $D/gs_usb.c
+   ```
+3. Add the build files:
+   ```bash
+   echo 'obj-m := gs_usb.o' | sudo tee $D/Kbuild
+   sudo tee $D/dkms.conf <<EOF
+   PACKAGE_NAME="gs_usb"
+   PACKAGE_VERSION="$VER"
+   BUILT_MODULE_NAME[0]="gs_usb"
+   DEST_MODULE_LOCATION[0]="/updates/dkms"
+   AUTOINSTALL="yes"
+   EOF
+   ```
+4. Build and install: `sudo dkms add -m gs_usb -v $VER && sudo dkms build -m gs_usb -v $VER && sudo dkms install -m gs_usb -v $VER`.
+5. Load it: `sudo modprobe gs_usb` (it also loads automatically when the adapter is plugged in). The kernel logs `loading out-of-tree module taints kernel`; this is expected and harmless.
+6. Verify: `dkms status | grep gs_usb` shows `installed`; `ip -br link | grep -i can` lists one `canN` per adapter (the interfaces are `DOWN` until configured).
+7. Give the interfaces persistent names by USB serial, not by the USB controller. Read each adapter's serial from `/sys/bus/usb/devices/<port>/serial` (find out which adapter is which by unplugging one and checking which serial disappears), then:
+   ```bash
+   # /etc/udev/rules.d/90-can.rules  (one line per adapter)
+   ACTION=="add", SUBSYSTEM=="net", KERNEL=="can*", ATTRS{idVendor}=="1d50", ATTRS{serial}=="<right arm serial>", NAME="arm_r"
+   ACTION=="add", SUBSYSTEM=="net", KERNEL=="can*", ATTRS{idVendor}=="1d50", ATTRS{serial}=="<left arm serial>", NAME="arm_l"
+   ```
+   ```ini
+   # /etc/systemd/network/10-arm-r.network  (same for 10-arm-l.network with Name=arm_l)
+   [Match]
+   Name=arm_r
+
+   [CAN]
+   BitRate=1000000
+   ```
+   Then `sudo udevadm control --reload && sudo udevadm trigger --action=add --subsystem-match=net && sudo systemctl restart systemd-networkd`. An interface that is already `UP` cannot be renamed by udev; take it down and rename it once: `sudo ip link set canN down && sudo ip link set canN name arm_r`.
+8. Check: `ip -details link show arm_r` shows `state UP`, `can state ERROR-ACTIVE`, `bitrate 1000000`. Not verified yet: names after a reboot and after moving the adapter to another USB port. For the container hand-over use `can_setup.sh --lxd` (see above).
+
+The Anvil tools (`python -m openarm.damiao.monitor` / `arm_motor_check`, in `ros2_ws/third_party/anvil-openarm`, the venv needs `apt install python3.12-venv`) require J8 (gripper) on the bus; without a gripper they exit before doing anything.
 
 ### P2.4 Run
 
@@ -725,6 +773,7 @@ PROXY=<PROXY> NO_PROXY_EXTRA=<LOCAL_SUBNETS> bash system_config/scripts/setup_pt
 sudo bash system_config/scripts/can_setup.sh --lxd                                    # plug in arm_r, arm_l, hand_r, hand_l (--virtual --lxd without hardware)
 sudo bash system_config/scripts/lxd_backup.sh import <dir with the exported tar.gz>   # optional
 bash system_config/scripts/p0b_setup_rt_kernel.sh                                     # RT kernel, then reboot
+sudo bash system_config/scripts/p0c_setup_gs_usb.sh                                   # after the reboot into the RT kernel: gs_usb driver for the arm adapters (no-op if present)
 ```
 
 `setup_ptl.sh` writes one log per step (`~/setup_p0.log`, `~/setup_p1.log`, `~/setup_p2c.log`, `~/setup_p4.log`, `~/setup_p4b.log`, `~/setup_p4c.log`; `~/setup_p2.log` with `HOST_WS=1`).
@@ -755,6 +804,8 @@ Validated on the current PTL with `--from p2` before the control container exist
 | `Unable to set the CPU affinity: Invalid core numbers ['3'] ... The system has 2 cores` | The container sees fewer CPUs than `cpu_affinity` needs; the cpuset must be `0-N` (`lxd_pin_cpuset.sh control=0-3`) |
 | `taskset -c 3` fails in a container (`Invalid argument`) | LXD excludes isolated cores from the container's cpuset; check `systemctl is-active lxd-pin-cpuset` and `cat /sys/fs/cgroup/lxc.payload.control/cpuset.cpus` |
 | `control` does not start: `Parent device "arm_r" does not exist` | A CAN `nic` device is configured but the adapter is not plugged in; plug it in, or `lxc config device remove control <iface>` / use `can_setup.sh --virtual --lxd` |
+| USB-CAN adapter (`1d50:606f`) shows in `lsusb` but there is no `canN` interface | The kernel has no `gs_usb` module (`CONFIG_CAN_GS_USB` is not set in the RT kernel); install it with DKMS, see P2.3a |
+| The first CAN interface is always renamed to the same name, the second stays `canN` | The udev rule matches `ATTRS{serial}` of the USB controller (a parent device) instead of the adapter; match `ATTRS{idVendor}` + the adapter's own serial |
 | cyclictest in a container shows 60-150 us spikes the host does not | `/dev/cpu_dma_latency` is not visible in the container, so the other cores may enter deep C-states; the host shows the same with a relaxed PM QoS value |
 | ROS env missing in `ssh host "..."` commands | `.bashrc` returns early for non-interactive shells; export `ROS_DOMAIN_ID`, `RMW_IMPLEMENTATION`, `CYCLONEDDS_URI` explicitly |
 | ros2_control loads the wrong plugins / "nodes share an exact name" | An orphaned `robot_state_publisher` from a killed launch still publishes the old `/robot_description`; kill leftover `robot_state_publisher`, `ros2_control_node`, `spawner` before relaunching |
