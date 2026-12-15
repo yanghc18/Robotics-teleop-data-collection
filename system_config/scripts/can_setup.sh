@@ -31,6 +31,8 @@ if [ "$LXD" -eq 1 ]; then
   [ "$VIRTUAL" -eq 1 ] && modprobe vcan
   lxc info "$C" >/dev/null 2>&1 || { echo "container '$C' missing (run P1)" >&2; exit 1; }
   if [ "$VIRTUAL" -eq 0 ]; then
+    # The arm adapters need gs_usb, which the Intel RT kernel lacks (no-op when the module exists).
+    bash "$SCRIPTS/p0c_setup_gs_usb.sh" || echo "WARNING: gs_usb driver setup failed; the arm adapters will not appear as CAN interfaces" >&2
     # Anvil's script: persistent names via udev (USB serial) + systemd-networkd at 1 Mbps.
     bash "$ANVIL_SETUP" "${IFACES[@]}"
     for i in "${IFACES[@]}"; do
@@ -70,6 +72,8 @@ if [ "$VIRTUAL" -eq 1 ]; then
     ip link set "$i" up
   done
 else
+  # The arm adapters need gs_usb, which the Intel RT kernel lacks (no-op when the module exists).
+  bash "$SCRIPTS/p0c_setup_gs_usb.sh" || echo "WARNING: gs_usb driver setup failed; the arm adapters will not appear as CAN interfaces" >&2
   # Anvil's script: persistent names via udev (USB serial) + systemd-networkd at 1 Mbps.
   bash "$ANVIL_SETUP" "${IFACES[@]}"
 fi

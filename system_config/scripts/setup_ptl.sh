@@ -38,7 +38,8 @@ cat <<'EOF'
 Host setup done. Remaining manual steps:
   1. Re-login (groups: render, lxd).
   2. CAN adapters: sudo ./system_config/scripts/can_setup.sh --lxd   (plug in arm_r, arm_l, hand_r, hand_l when asked;
-     --virtual --lxd for vcan without hardware)
+     --virtual --lxd for vcan without hardware). Real adapters also run p0c_setup_gs_usb.sh (gs_usb DKMS driver for the
+     arm adapters; needs internet and the RT kernel running, so do it after the RT kernel step).
   3. Optional: restore LXD containers / data from the old PTL (see docs/setup_steps.md, "Migrating to a new PTL").
   4. Before real hardware: RT kernel, bash system_config/scripts/p0b_setup_rt_kernel.sh, then reboot (the control
      container needs the same core numbers as ISOL_CPUS / cpu_affinity; see CONTROL_CPUS in p2c_setup_control_lxd.sh).
