@@ -1,6 +1,6 @@
 controller_manager:
   ros__parameters:
-    update_rate: 1000  # Hz
+    update_rate: 200  # Hz; classic CAN 1 Mbps carries ~28 frames per arm cycle (~260 Hz bus limit), see docs/setup_steps.md P2.8
     # RT update thread only; other threads stay off the isolated cores (isolcpus 3, p0b_setup_rt_kernel.sh).
     cpu_affinity: [3]
 

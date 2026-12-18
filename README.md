@@ -10,7 +10,7 @@ Teleoperation and multi-modal data collection platform built on Intel PTL + Inte
 |---|---|
 | Compute | Intel PTL 368H, Ubuntu 24.04 LTS, PREEMPT_RT, iGPU/NPU, NVMe, I226 |
 | Software | ROS2 Jazzy, ros2_control, MoveIt2, OpenVINO, Intel Robotics AI Suite |
-| Arms | OpenARM 2.0 x2, Anvil Robotics edition ([anvil-robotics/openarm](https://github.com/anvil-robotics/openarm)), classic CAN 1 Mbps (CAN-FD to be confirmed on delivery) |
+| Arms | OpenARM 2.0 x2, Anvil Robotics edition ([anvil-robotics/openarm](https://github.com/anvil-robotics/openarm)), classic CAN 1 Mbps (CAN-FD untested) |
 | Hands | Linker Bot O6 x2 (CAN) |
 | XR | Pico 4 Ultra (head) + 2 Pico Motion Trackers (wrists); deadman / clutch from the keyboard (foot pedal optional) |
 | Hand mocap | Manus Gloves (Linux SDK) |
@@ -27,7 +27,7 @@ flowchart LR
   PCS -->|gRPC proxy| TEL[LXD teleop<br/>pico_bridge, manus_bridge, retargeting]
   USB -->|dongle passthrough| TEL
   USB -->|camera passthrough| PER[LXD perception-ai]
-  TEL -->|/teleop_action| CTL[LXD control<br/>teleop_safety + ros2_control 1 kHz<br/>RT thread on the isolated core]
+  TEL -->|/teleop_action| CTL[LXD control<br/>teleop_safety + ros2_control 200 Hz<br/>RT thread on the isolated core]
   CTL -->|SocketCAN arm_r / arm_l, nic passthrough| ARM[OpenArm 2.0 x2]
   CTL -->|SocketCAN hand_r / hand_l, nic passthrough| HAND[Linker O6 hands x2]
   PER -.->|images, IMU| DAT[LXD data<br/>recorder: MCAP on /data<br/>dataset tools]
@@ -95,7 +95,7 @@ New PTL (Ubuntu 24.04):
 git clone https://github.com/yanghc18/Robotics-teleop-data-collection.git ~/Robotics-teleop-data-collection
 cd ~/Robotics-teleop-data-collection
 [PROXY=http://host:port] bash system_config/scripts/setup_ptl.sh   # P0 platform, P1 LXD + DDS, P2c control container, P4 teleop container, P4b PC Service, P4c RealSense (RSUSB)
-bash system_config/scripts/p0b_setup_rt_kernel.sh                  # PREEMPT_RT kernel, core 3 isolated for the 1 kHz loop, then reboot
+bash system_config/scripts/p0b_setup_rt_kernel.sh                  # PREEMPT_RT kernel, core 3 isolated for the ros2_control loop, then reboot
 ```
 
 After a failed step, fix the cause and re-run with `setup_ptl.sh --from <p0|p1|p2|p2c|p4|p4b|p4c>`. Re-login afterwards (groups) and run `sudo system_config/scripts/can_setup.sh --lxd` when the CAN adapters are connected. `HOST_WS=1` additionally builds the optional ROS 2 workspace on the host (P2).
@@ -120,12 +120,12 @@ sudo lxc exec teleop -- bash -c 'source /root/teleop_ws/install/setup.bash; ros2
 ## Known Limitations
 
 - RealSense cameras are attached to `perception-ai` only when the container starts; after plugging a camera run `sudo lxc restart perception-ai`.
-- The CAN interfaces are handed to `control` as LXD `nic` devices: the container does not start while an adapter is missing, and after re-plugging one it needs `sudo lxc restart control`. bitrate / up inside the container (`can-up.service`) was verified with one real adapter (the left O6 hand); the other adapters are not tested yet.
+- The CAN interfaces are handed to `control` as LXD `nic` devices: the container does not start while an adapter is missing, and after re-plugging one it needs `sudo lxc restart control`. bitrate / up inside the container (`can-up.service`) was verified with real adapters (arm adapters via the `gs_usb` DKMS module and one O6 hand adapter); the hand adapters for both O6 hands are not set up yet.
 - LXD does not give isolated cores to a container; `lxd_pin_cpuset.sh` (a systemd service) grants them. `cpu_affinity: [N]` in `controllers.yaml` needs the container to see more than N CPUs, so the cpuset is `0-N`.
 - In `control` the 1 kHz loop has a slightly heavier tail than on the bare host (max ~1.15 ms vs ~1.09 ms; 0.1% of periods above 1.1 ms in a not directly comparable run). A process holding `/dev/cpu_dma_latency` is not set up yet.
 - The apt / ROS librealsense packages cannot see the cameras in LXD (V4L2 backend); `p4c_setup_rsusb.sh` builds the RSUSB backend instead.
 - The PTL has two USB 3 controllers, so three cameras cannot each have their own.
-- Arms and hands are not connected yet: CAN (classic vs FD) and the real-hardware tests are pending.
+- Both arms and both O6 hands were tested on real hardware on 2026-12-18 ([docs/setup_steps.md](docs/setup_steps.md) P2.8). In the current wiring the O6 hands share the arm CAN buses and are not reliable there once the arms run; they need their own USB-CAN adapters before arms and hands run together. The arm loop runs at 200 Hz (classic CAN limit about 260 Hz).
 - A full `setup_ptl.sh` run on a clean machine has not been validated yet (validated from P2 and per step).
 
 ## Status
@@ -134,7 +134,7 @@ sudo lxc exec teleop -- bash -c 'source /root/teleop_ws/install/setup.bash; ros2
 |---|---|---|
 | P0 | Platform setup (Intel Robotics AI Suite Getting Started) | Done; PREEMPT_RT kernel installed, 1 kHz loop (mock) std 0.013 ms, no period > 1.1 ms in 10 min |
 | P1 | LXD containers and DDS networking | Done (`control`, `teleop`, `perception-ai`, `data`); RealSense USB passthrough verified (Manus dongle passthrough pending hardware) |
-| P2 | Hardware drivers | Done with mock hardware and simulated O6 on vcan, running in LXD `control`; real-hardware validation pending |
+| P2 | Hardware drivers | Done with mock hardware and simulated O6 on vcan, running in LXD `control`; real arms and O6 hands validated on 2026-12-18 (arms at 200 Hz; hands need their own CAN adapters, see P2.8) |
 | P3 | Safety layer | Done with mock hardware (acceptance test passed on the host; not re-run in `control`); real-arm tests pending (hardware e-stop button optional) |
 | P4 | Teleoperation (Pico + Manus) | Retargeting chain done with a simulated operator (in-PTL latency ~18 ms); Pico headset + 2 trackers verified live (~90 Hz); `manus_bridge` and the Manus dongle passthrough pending hardware |
 | P5 | Perception and recording (+ MuJoCo digital twin after hardware validation) | Not started; RealSense cameras verified (3 cameras ~30 fps in LXD) |
@@ -142,8 +142,8 @@ sudo lxc exec teleop -- bash -c 'source /root/teleop_ws/install/setup.bash; ros2
 | P7 | AI closed loop (optional) | Not started |
 | P8 | Documentation and delivery | Not started |
 
-Available hardware: the PTL, Pico 4 Ultra with 2 Motion Trackers, RealSense D435i + D405 x2. Pending: OpenArm, Linker O6, Manus Gloves. Software integration proceeds with mock hardware first.
+Available hardware: the PTL, OpenArm 2.0 x2, Linker O6 x2, Pico 4 Ultra with 2 Motion Trackers, RealSense D435i + D405 x2. Pending: Manus Gloves and two USB-CAN adapters for the O6 hands.
 
 ## Acknowledgements
 
-Built on [anvil-robotics/openarm](https://github.com/anvil-robotics/openarm) (OpenArm 2.0), [linkerhand-ros2-sdk](https://github.com/linker-bot/linkerhand-ros2-sdk), [XRoboToolkit](https://github.com/XR-Robotics) and [librealsense](https://github.com/IntelRealSense/librealsense).
+Built on [anvil-robotics/openarm](https://github.com/anvil-robotics/openarm) (OpenARM 2.0), [linkerhand-ros2-sdk](https://github.com/linker-bot/linkerhand-ros2-sdk), [XRoboToolkit](https://github.com/XR-Robotics) and [librealsense](https://github.com/IntelRealSense/librealsense).
