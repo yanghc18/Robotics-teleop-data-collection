@@ -271,7 +271,7 @@ All containers have snapshot `p1-baseline` (`control` since 2026-12-03).
 
 ## P2 Hardware Drivers (mock hardware)
 
-No arms/hands are available yet, so P2 runs `ros2_control` with `mock_components/GenericSystem`.
+P2 was developed with `ros2_control` and `mock_components/GenericSystem`; the results on the real arms and O6 hands (2026-12-18) are in P2.8.
 The same URDF/launch switches to the real CAN drivers with `use_mock_hardware:=false`.
 
 Hardware:
@@ -279,7 +279,7 @@ Hardware:
 | Item | Detail |
 |---|---|
 | Arms | Anvil Robotics OpenArm 2.0 ([anvil-robotics/openarm](https://github.com/anvil-robotics/openarm)) = Enactic OpenArm v2.0 design; Damiao motors J1-J7 (DM8009 x2, DM4340 x2, DM4310 x3), same CAN IDs as Enactic (slave 0x01-0x07, master 0x11-0x17) |
-| Arm CAN | candleLight USB-CAN (gs_usb), **classic CAN 1 Mbps** per the public Anvil repo (no CAN-FD) -> `can_fd=false`; CAN-FD to be confirmed on the delivered hardware (config-only change: `can_fd`, `DataBitRate`/`FDMode`) |
+| Arm CAN | candleLight USB-CAN (gs_usb), **classic CAN 1 Mbps** per the public Anvil repo (no CAN-FD) -> `can_fd=false`; confirmed classic CAN 1 Mbps on the delivered hardware (the `gs_usb` adapters report no CAN-FD capability); CAN-FD with the Damiao motors is untested (config-only change: `can_fd`, `DataBitRate`/`FDMode`, needs FD-capable adapters) |
 | Hands | Linker Bot O6 x2, 6 actuated joints each (+5 mimic joints), CAN 1 Mbps ([linkerhand-ros2-sdk](https://github.com/linker-bot/linkerhand-ros2-sdk)) |
 | CAN names | `arm_r`, `arm_l`, `hand_r`, `hand_l` (udev rule by USB serial) |
 
@@ -291,7 +291,7 @@ The ROS 2 workspace is `ros2_ws/` in this repo:
 |---|---|
 | `ros2_ws/upstream.repos` | `openarm_description`, `openarm_ros2` (`openarm_hardware`, `openarm_bringup`, ...), `openarm_can` - pinned commits, imported into `src/` |
 | `ros2_ws/third_party.repos` | `linkerhand-urdf` (O6 URDF/meshes), `anvil-openarm` (vendor CAN/motor tools), `linkerhand-ros2-sdk` (O6 protocol reference) - imported into `third_party/` (outside `src/`: `linkerhand-urdf` has invalid catkin `package.xml` files that break `rosdep` and `colcon`) |
-| `src/description/openarm_o6_description` | Combined URDF: bimanual OpenArm v2.0 (own preset, no grippers) + O6 left/right at the arm `ee_mount_point` (link7 +20.5 mm x, pitch 90 deg; hand roll to be confirmed on hardware). Generates O6 URDFs at build time with `package://` mesh paths and prefixed material names |
+| `src/description/openarm_o6_description` | Combined URDF: bimanual OpenArm v2.0 (own preset, no grippers) + O6 left/right at the arm `ee_mount_point` (mount orientation measured on the real robot 2026-12-18: rpy (pi, 0, +-pi/2), so that at the zero pose the fingers point down, the palm faces the body midline and the thumb points forward; xyz = (0.0005, 0, -0.05) m is a visual estimate, not a measurement). Generates O6 URDFs at build time with `package://` mesh paths and prefixed material names |
 | `src/hardware/openarm_o6_bringup` | `controllers.yaml` + `bringup.launch.py` |
 | `src/hardware/linker_o6_hardware` | ros2_control `SystemInterface` for the O6 over SocketCAN (see P2.6) + `fake_o6.py` simulator |
 
@@ -343,7 +343,7 @@ sudo ./system_config/scripts/can_setup.sh [--virtual]       # without --lxd: the
 
 The adapters (`gs_usb` for the candleLight arm adapters, `peak_usb` for the one seen with the left O6 hand) are kernel network devices, so they cannot be passed as USB devices: the host keeps the udev names (`90-can.rules`, by USB serial) and the modules (`can`, `can_raw`, `vcan`), and LXD moves each interface into the container with a `nic` device of type `physical` (`lxc config device add control arm_r nic nictype=physical parent=arm_r name=arm_r`). `can-up.service` in the container (`/usr/local/sbin/can-up`, from `can_up.sh`) sets 1 Mbps and brings the interfaces up at every container start. Plug order on first run: right arm, left arm, right hand, left hand.
 
-Checked 2026-12-03 with vcan: creating vcan inside the container works (`cansend` / `candump`); a host vcan passed with `nic physical` leaves the host, appears renamed in the container and returns to the host when the container stops; the container does not start while the parent interface is missing (`Parent device ... does not exist`), so work without hardware with `--virtual --lxd`. The arm adapters were set up on the host on 2026-12-15 (P2.3a: names by USB serial, 1 Mbps); their hand-over to the container is not verified yet. Verified 2026-12-10 with the left O6 hand adapter (it is handled by the `peak_usb` driver, classic CAN only, bitrate 1 Mbps, no FD timing): the bitrate is correct after the move into the container and `can-up.service` brings it up; after re-plugging an adapter the container needs `sudo lxc restart control` (same as the cameras).
+Checked 2026-12-03 with vcan: creating vcan inside the container works (`cansend` / `candump`); a host vcan passed with `nic physical` leaves the host, appears renamed in the container and returns to the host when the container stops; the container does not start while the parent interface is missing (`Parent device ... does not exist`), so work without hardware with `--virtual --lxd`. The arm adapters were set up on the host on 2026-12-15 (P2.3a: names by USB serial, 1 Mbps); their hand-over to the container works (both arms ran through it on 2026-12-18, see P2.8). Verified 2026-12-10 with the left O6 hand adapter (it is handled by the `peak_usb` driver, classic CAN only, bitrate 1 Mbps, no FD timing): the bitrate is correct after the move into the container and `can-up.service` brings it up; after re-plugging an adapter the container needs `sudo lxc restart control` (same as the cameras).
 
 #### P2.3a `gs_usb` driver for the arm adapters (out-of-tree DKMS, 2026-12-15)
 
@@ -404,7 +404,7 @@ ros2 launch openarm_o6_bringup bringup.launch.py use_mock_hands:=false      # mo
 ros2 launch openarm_o6_description display.launch.py                  # URDF preview with joint sliders (needs a GUI)
 ```
 
-Controllers (`controller_manager` `update_rate: 1000`, RT thread pinned to core 3 with `cpu_affinity`), `mode:=manual` (default):
+Controllers (`controller_manager` `update_rate: 200`, RT thread pinned to core 3 with `cpu_affinity`), `mode:=manual` (default):
 
 | Controller | Type | State at start | Use |
 |---|---|---|---|
@@ -461,7 +461,7 @@ Behavior:
 - On activate: set speed/torque, read the current pose and use it as the initial command (no jump at start). Fails if no reply within ~500 ms.
 - `write()`: sends a position frame at most `command_rate_hz` and only when the target changed; polls the position at `state_rate_hz`.
   Both default to 60 Hz like the SDK node; the real limit is to be measured on hardware.
-- `read()`: non-blocking; returns ERROR if no position report for `state_timeout_ms` (200). ros2_control then deactivates the component and its controllers.
+- `read()`: non-blocking; returns ERROR if no position report for `state_timeout_ms` (200). The timeout starts at the first `read()` (not at `on_activate`), because the arms take several seconds to activate. ros2_control then deactivates the component and its controllers.
 - Parameters are in [`linker_o6.ros2_control.xacro`](../ros2_ws/src/description/openarm_o6_description/urdf/linker_o6.ros2_control.xacro).
 
 Test without the hand (vcan + simulator):
@@ -489,15 +489,69 @@ Fixed in P3 with one broadcaster per hardware component.
 To do with the real hand: `candump hand_r` while the official SDK runs to confirm IDs/frames/reply behavior;
 verify direction and linearity of the mapping per finger; measure the max poll/command rate; check fault codes (`0x35`).
 
-### P2.7 Pending (needs hardware)
+### P2.7 Still pending
 
-- Run `can_setup.sh` with real adapters; Anvil motor test (`python -m openarm.damiao.monitor`, [motor-testing.md](https://github.com/anvil-robotics/openarm/blob/main/motor-testing.md)) and zero calibration.
-- Confirm whether the delivered Anvil arms use classic CAN or CAN-FD; confirm they run with `openarm_hardware` and without the J8 gripper motor (`hand=False`); confirm joint directions/limits (Anvil `openarm2` J6 range is wider than the URDF +-45 deg).
-  Read `openarm_hardware` activation code first (possible return-to-zero motion on start).
-- Arm CAN bandwidth: 7 motors x (command + reply) per cycle on classic CAN 1 Mbps is ~1.6-1.9 ms, so ~500 Hz per bus is the expected ceiling (CAN-FD 5 Mbps data: ~0.7 ms, 1 kHz possible). Keep `update_rate: 1000` for now and decide after measuring.
-- O6: see P2.6 "To do with the real hand".
-- Confirm O6 mounting roll and flange offset, and the arm mounting on the actual stand (URDF uses the Enactic v2 body); RViz check on the desktop.
-- 1 kHz jitter with real CAN on the RT kernel.
+- Hand CAN: the O6 hands need their own USB-CAN adapters (`hand_r`, `hand_l`); both arms and both hands real at the same time has not been run (see P2.8).
+- O6 finger angles against the raw 0-255 values were not measured with an angle gauge (only the raw values match the formula).
+- Unplugging a USB-CAN adapter physically (only `ip link set ... down` was tested); the Damiao communication-timeout register is not set (motors do not unload when the bus is lost).
+- Arm mounting on the actual stand (URDF uses the Enactic v2 body) was not measured; the O6 flange offset is a visual estimate.
+- CAN-FD (needs FD-capable adapters and Damiao FD support, both unverified).
+
+### P2.8 Real hardware results (2026-12-18)
+
+Run in the `control` container with the real arms (`gs_usb` adapters, classic CAN 1 Mbps) and O6 hands as noted. `controller_manager` ran at 200 Hz.
+
+CAN adapters and buses:
+
+| Finding | Detail |
+|---|---|
+| `arm_r` / `arm_l` names were swapped | The adapter named `arm_r` was connected to the left arm. Fixed by swapping `NAME=` in `90-can.rules`; label the adapters physically. Joint-direction notes recorded before the fix may have left/right swapped |
+| O6 hands share the arm buses | The hands are wired to the arm buses (right hand ID `0x27` on the right arm bus, left hand `0x28` on the left arm bus). Idle bus: 150/150 position replies per hand. With the arms running at 200 Hz (bus load 76 %): right hand 57/150, left hand 125/150. At 250 Hz (94 %) both hands miss the 200 ms state timeout and are deactivated. This is bus load, not a driver bug: **the O6 hands need their own adapters** |
+| O6 reply limit (read-only position queries, idle bus) | 100 % up to 200 Hz (mean latency about 2 ms), 99.9 % at 500 Hz, about 50 % at 1 kHz (the hand answers about 500 times per second) |
+| Driver fix | The 200 ms `state_timeout_ms` now starts at the first `read()`: the arms take seconds to activate and the hand was deactivated before the first read |
+
+Arm bus budget (classic CAN 1 Mbps, 7 motors per bus): each cycle sends 28 frames (per motor one status query, one MIT command and two replies), about 135 bit per frame:
+
+| Update rate | Bus load | Status |
+|---|---|---|
+| 100 Hz | about 38 % | computed |
+| **200 Hz** | **75 %** | measured with `canbusload`; used |
+| 250 Hz | about 94 % | computed (about 94 % measured earlier), almost no margin |
+| about 260 Hz | 100 % | limit |
+| 500 Hz / 1 kHz | about 190 % / 380 % | not possible (1 kHz was seen saturated at about 110 %) |
+
+The limit is the 1 Mbps bit rate of the bus, not the USB adapter (about 0.1 MB/s over USB, no CAN errors or drops) and not the CPU. Dropping the per-motor status query would halve the frame count (about 530 Hz); CAN-FD would give more but needs FD-capable adapters and motors (untested).
+
+Loop timing at 200 Hz (10 minutes, 120001 cycles, arms real, hands mock, including one `go_ready` and `home` move): period mean 5.0000 ms, std 0.016-0.021 ms, p99.9 5.10-5.11 ms, max 5.17 ms, **0 periods above 5.5 ms**; `controller_manager` cycle mean 361 us (max 455 us); `openarm_hardware` read 31-49 us and write about 116 us (max 204 us); trajectory controllers about 3 us.
+
+Arms:
+
+| Check | Result |
+|---|---|
+| Joint directions (+0.1 to +0.4 rad per joint, both arms, visual) | All match the URDF axes: J1 right forward / left backward; J2 both outward (right +, left -); J3 both forearm tips swing to the robot's right (upper arm turns clockwise seen from above); J4 both elbows bend forward; J5 both clockwise seen from the elbow towards the hand; J6 right palm backward / left palm forward (URDF axes are opposite); J7 both hands swing to the robot's left. Angles around 5 deg are not visible for J2-J4; use at least 20 deg with the elbow bent |
+| `/joint_states` against the raw motor frames | A read-only raw-socket listener decoded the Damiao state frames (IDs `0x11`-`0x17`, position range 12.5 rad) and compared them with `/joint_states`: all 14 joints agree within 0.02 deg at the hanging pose and in a test pose, signs and zero points included (with the O6 hands mounted) |
+| Gains | Upstream defaults: kp 70 / 70 / 70 / 60 / 10 / 10 / 10, kd 2.75 / 2.5 / 2.0 / 2.0 / 0.7 / 0.6 / 0.5. No oscillation; steady-state error from gravity about 3-4 deg (J4 at 1.2 rad stops at 64.4-65.0 deg), not tuned |
+| `go_ready.py`, `arm_pose.py loop23` (twice, hands mounted) | Reached, error code 0; peaks within 4 deg of the targets (J2 80 deg target reaches 76-77 deg), repeat runs differ by less than 0.3 deg, return to hanging within 0.7 deg, no ERROR in the log |
+
+O6 hands (arms mock, official SDK not running; `speed` 60, `torque` 100 set in the container copy of the xacro, repository defaults stay 255 / 255):
+
+| Check | Result |
+|---|---|
+| Small moves per joint, both hands | All trajectories SUCCEEDED; raw values match the formula within 1 step; visual check normal |
+| Fault isolation (`ip link set <if> down`, simulated unplug) | The first CAN write error appears within 40-113 ms; only that hand's hardware component and its two controllers are deactivated, the other hand and the arms stay active. After `ip link set <if> up`, `set_hardware_component_state ... active` and re-activating the two controllers, the hand works again |
+| Speed / torque (`0x05` / `0x02` registers) | The speed readback follows the setting (about raw steps per second: 60 gives about 60). Torque 30 does not move the fingers (goal still reports SUCCEEDED), torque 60 moves them, torque 100 works and holds a soft object without a fault code. Position queries return the pre-move pose for the frame that carries a set-position command |
+| Open issue | Once, after holding an object (fingers blocked) and sending an open command, the hand did not open for about 25 s while a separate raw-socket script was also polling the same bus; it opened after a second open command. A clean repeat (ROS only, torque 60, fingers blocked for 6 s) opened normally. Cause unknown; a driver-side load/temperature guard is recommended before real grasping |
+| Not supported / not done | Current query `0x36` gets no reply from either hand; no angle gauge measurement; no physical unplug test |
+
+O6 mounting: the repository URDF used the pinch-gripper mount; on the real robot (arms hanging, joints at zero) the fingers point down, the palm faces the body midline and the thumb points forward. The mount joints are now rpy (pi, 0, +pi/2) for the right hand and (pi, 0, -pi/2) for the left hand with xyz (0.0005, 0, -0.05) m (the offset was adjusted by eye in RViz). A pose comparison of the model against the real arms (elbows bent 40 deg, other joints 10-15 deg) matched.
+
+RViz on the PTL desktop (the control container has no display): run `rviz2` on the host with the same DDS settings as the container (`ROS_DOMAIN_ID=42`, `rmw_cyclonedds_cpp`), `DISPLAY=:0` and `XAUTHORITY` set to the Xwayland auth file of the logged-in session, config `openarm_o6_description/rviz/openarm_o6.rviz`; the host needs the workspace that provides the description packages for the meshes.
+
+Notes:
+
+- Stopping `ros2 launch` after `ros2_control_node` has exited may need SIGTERM; check for leftover `robot_state_publisher` processes (a stale one keeps publishing an old `/robot_description`).
+- The state broadcasters are configured for 500 Hz; with a 200 Hz `controller_manager` they are limited to 200 Hz and log a warning at start.
+- Motors are enabled (green LED) while the bringup runs and hang freely (no brakes) when it stops; stop it only with the arms hanging or supported.
 
 ---
 
@@ -805,6 +859,8 @@ Validated on the current PTL with `--from p2` before the control container exist
 | `taskset -c 3` fails in a container (`Invalid argument`) | LXD excludes isolated cores from the container's cpuset; check `systemctl is-active lxd-pin-cpuset` and `cat /sys/fs/cgroup/lxc.payload.control/cpuset.cpus` |
 | `control` does not start: `Parent device "arm_r" does not exist` | A CAN `nic` device is configured but the adapter is not plugged in; plug it in, or `lxc config device remove control <iface>` / use `can_setup.sh --virtual --lxd` |
 | USB-CAN adapter (`1d50:606f`) shows in `lsusb` but there is no `canN` interface | The kernel has no `gs_usb` module (`CONFIG_CAN_GS_USB` is not set in the RT kernel); install it with DKMS, see P2.3a |
+| `arm_r` moves the left arm (or the reverse) | The udev names were assigned to the wrong adapters; swap `NAME=` in `90-can.rules`, reload udev and label the adapters physically (P2.8) |
+| O6 hand is deactivated (`no position report`) while the arms run | The hand shares the arm CAN bus and the 200 ms state timeout is missed under load; give the hands their own adapters (P2.8) |
 | The first CAN interface is always renamed to the same name, the second stays `canN` | The udev rule matches `ATTRS{serial}` of the USB controller (a parent device) instead of the adapter; match `ATTRS{idVendor}` + the adapter's own serial |
 | cyclictest in a container shows 60-150 us spikes the host does not | `/dev/cpu_dma_latency` is not visible in the container, so the other cores may enter deep C-states; the host shows the same with a relaxed PM QoS value |
 | ROS env missing in `ssh host "..."` commands | `.bashrc` returns early for non-interactive shells; export `ROS_DOMAIN_ID`, `RMW_IMPLEMENTATION`, `CYCLONEDDS_URI` explicitly |
