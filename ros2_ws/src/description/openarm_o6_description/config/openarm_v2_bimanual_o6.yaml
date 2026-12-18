@@ -39,7 +39,9 @@ primary_arm:
       links: [base_link, link1, link2, link5, link6, link7]
       joints: [joint1, joint2, joint3, joint5, joint6, joint7]
       reference_points: [ee_mount_point]
-  limit_override_joints: {}
+  # Anvil arms: J1 travels +-135 deg around the hanging pose (Enactic URDF has -80..+200 deg); measured +-140 deg on 2026-12-15.
+  limit_override_joints:
+    joint1: {lower: -2.356194, upper: 2.356194, effort: 40, velocity: 16.755}
 secondary_arm:
   type: arm
   enabled: true
@@ -53,7 +55,8 @@ secondary_arm:
     parent: null
     origin: null
   reflect: {x: 1, y: 1, z: 1}
-  limit_override_joints: {}
+  limit_override_joints:
+    joint1: {lower: -2.356194, upper: 2.356194, effort: 40, velocity: 16.755}
 
 systems:
   openarm_left_hardware_interface:

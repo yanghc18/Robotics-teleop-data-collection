@@ -12,7 +12,7 @@
   </xacro:macro>
 
   <!-- Only the 6 actuated joints; the *_dip / thumb_ip mimic joints are resolved by robot_state_publisher. -->
-  <xacro:macro name="linker_o6_ros2_control" params="name prefix hand_type use_mock_hardware can_interface">
+  <xacro:macro name="linker_o6_ros2_control" params="name prefix hand_type use_mock_hardware can_interface can_id:=''">
     <ros2_control name="${name}" type="system">
       <hardware>
         <xacro:if value="${use_mock_hardware}">
@@ -22,6 +22,9 @@
           <plugin>linker_o6_hardware/LinkerO6System</plugin>
           <param name="can_interface">${can_interface}</param>
           <param name="hand_type">${hand_type}</param>
+          <xacro:if value="${can_id != ''}">
+            <param name="can_id">${can_id}</param>
+          </xacro:if>
           <param name="command_rate_hz">60</param>
           <param name="state_rate_hz">60</param>
           <param name="state_timeout_ms">200</param>

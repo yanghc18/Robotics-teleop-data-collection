@@ -30,6 +30,8 @@ XACRO_ARGS = [
     ('arm_can_fd', 'false', 'Use CAN-FD for the arms (Anvil candleLight adapters: classic CAN).'),
     ('right_hand_can_interface', 'hand_r', 'CAN interface of the right O6 hand.'),
     ('left_hand_can_interface', 'hand_l', 'CAN interface of the left O6 hand.'),
+    ('right_hand_can_id', '', 'CAN ID of the right O6 hand (empty: protocol default 0x27).'),
+    ('left_hand_can_id', '', 'CAN ID of the left O6 hand (empty: protocol default 0x28).'),
 ]
 
 

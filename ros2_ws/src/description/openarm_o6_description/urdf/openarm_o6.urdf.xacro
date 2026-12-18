@@ -9,6 +9,9 @@
   <xacro:arg name="arm_can_fd" default="false"/>
   <xacro:arg name="right_hand_can_interface" default="hand_r"/>
   <xacro:arg name="left_hand_can_interface" default="hand_l"/>
+  <!-- Empty = protocol default (right 0x27, left 0x28); set when a hand was configured with another ID. -->
+  <xacro:arg name="right_hand_can_id" default=""/>
+  <xacro:arg name="left_hand_can_id" default=""/>
 
   <xacro:include filename="$(find openarm_description)/assets/common/robot.xacro"/>
   <xacro:include filename="$(find openarm_o6_description)/urdf/linker_o6.ros2_control.xacro"/>
@@ -34,25 +37,26 @@
       openarm_right_hardware_interface=dict(can_interface='$(arg right_arm_can_interface)', can_fd=arm_can_fd))}"
     hardware_config="${None}"/>
 
-  <!-- Hands: Linker Bot O6 attached at the arm ee_mount_point (same pose as the pinch gripper preset).
-       TODO: confirm roll about the hand axis against the real flange adapter. -->
+  <!-- Hands: Linker Bot O6 on the wrist. Measured on the real robot (2026-12-18, arms hanging, J1-J7 = 0):
+       fingers point down, palm faces the body midline, thumb points forward.
+       TODO: measure the hand base offset from the J7 flange; the z = -0.05 (5 cm down along link7 -z) and x = 0.0005 (2 cm back from the old 0.0205) are visual estimates from RViz. -->
   <xacro:include filename="$(find openarm_o6_description)/urdf/linker_o6_left.urdf"/>
   <xacro:include filename="$(find openarm_o6_description)/urdf/linker_o6_right.urdf"/>
 
   <joint name="openarm_left_hand_mount_joint" type="fixed">
     <parent link="openarm_left_link7"/>
     <child link="lh_hand_base_link"/>
-    <origin xyz="0.0205 0 0" rpy="0 ${pi/2} 0"/>
+    <origin xyz="0.0005 0 -0.05" rpy="${pi} 0 ${-pi/2}"/>
   </joint>
   <joint name="openarm_right_hand_mount_joint" type="fixed">
     <parent link="openarm_right_link7"/>
     <child link="rh_hand_base_link"/>
-    <origin xyz="0.0205 0 0" rpy="0 ${pi/2} 0"/>
+    <origin xyz="0.0005 0 -0.05" rpy="${pi} 0 ${pi/2}"/>
   </joint>
 
   <xacro:linker_o6_ros2_control name="linker_o6_left_hardware_interface" prefix="lh_" hand_type="left"
-    use_mock_hardware="$(arg use_mock_hands)" can_interface="$(arg left_hand_can_interface)"/>
+    use_mock_hardware="$(arg use_mock_hands)" can_interface="$(arg left_hand_can_interface)" can_id="$(arg left_hand_can_id)"/>
   <xacro:linker_o6_ros2_control name="linker_o6_right_hardware_interface" prefix="rh_" hand_type="right"
-    use_mock_hardware="$(arg use_mock_hands)" can_interface="$(arg right_hand_can_interface)"/>
+    use_mock_hardware="$(arg use_mock_hands)" can_interface="$(arg right_hand_can_interface)" can_id="$(arg right_hand_can_id)"/>
 
 </robot>
