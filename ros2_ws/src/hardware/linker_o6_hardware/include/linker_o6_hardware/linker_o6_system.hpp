@@ -59,6 +59,7 @@ private:
   Clock::time_point prev_rx_{};
   Clock::time_point last_cmd_tx_{};
   Clock::time_point last_poll_{};
+  bool first_read_{false};  // restart the state timeout at the first read after activation
 };
 
 }  // namespace linker_o6_hardware

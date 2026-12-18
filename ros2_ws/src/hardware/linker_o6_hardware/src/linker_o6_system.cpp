@@ -197,12 +197,20 @@ hardware_interface::CallbackReturn LinkerO6System::on_activate(const rclcpp_life
   last_sent_ = raw_state_;
   prev_rx_ = last_rx_;
   last_cmd_tx_ = last_poll_ = Clock::now();
+  first_read_ = true;
   return CallbackReturn::SUCCESS;
 }
 
 hardware_interface::return_type LinkerO6System::read(const rclcpp::Time &, const rclcpp::Duration &)
 {
   const auto now = Clock::now();
+  if (first_read_) {
+    // Other components may take seconds to activate; no poll was sent in between.
+    first_read_ = false;
+    last_rx_ = now;
+    prev_rx_ = now;
+    return hardware_interface::return_type::OK;
+  }
   if (receive_state()) {
     const double dt = std::chrono::duration<double>(last_rx_ - prev_rx_).count();
     prev_rx_ = last_rx_;
