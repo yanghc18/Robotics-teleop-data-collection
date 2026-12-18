@@ -4,6 +4,6 @@ project(openarm_o6_bringup NONE)
 find_package(ament_cmake REQUIRED)
 
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
-install(PROGRAMS scripts/go_ready.py scripts/o6_count.py DESTINATION lib/${PROJECT_NAME})
+install(PROGRAMS scripts/go_ready.py scripts/o6_count.py scripts/arm_pose.py DESTINATION lib/${PROJECT_NAME})
 
 ament_package()
