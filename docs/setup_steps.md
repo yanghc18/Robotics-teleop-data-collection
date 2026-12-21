@@ -281,7 +281,7 @@ Hardware:
 | Arms | Anvil Robotics OpenArm 2.0 ([anvil-robotics/openarm](https://github.com/anvil-robotics/openarm)) = Enactic OpenArm v2.0 design; Damiao motors J1-J7 (DM8009 x2, DM4340 x2, DM4310 x3), same CAN IDs as Enactic (slave 0x01-0x07, master 0x11-0x17) |
 | Arm CAN | candleLight USB-CAN (gs_usb), **classic CAN 1 Mbps** per the public Anvil repo (no CAN-FD) -> `can_fd=false`; confirmed classic CAN 1 Mbps on the delivered hardware (the `gs_usb` adapters report no CAN-FD capability); CAN-FD with the Damiao motors is untested (config-only change: `can_fd`, `DataBitRate`/`FDMode`, needs FD-capable adapters) |
 | Hands | Linker Bot O6 x2, 6 actuated joints each (+5 mimic joints), CAN 1 Mbps ([linkerhand-ros2-sdk](https://github.com/linker-bot/linkerhand-ros2-sdk)) |
-| CAN names | `arm_r`, `arm_l`, `hand_r`, `hand_l` (udev rule by USB serial) |
+| CAN names | `arm_r`, `arm_l`, `hand_r`, `hand_l` (udev rule by USB serial; PEAK adapters have no real serial, so `hand_r` / `hand_l` match the USB port, see P2.9) |
 
 ### P2.1 Workspace layout
 
@@ -389,7 +389,7 @@ Automated: `sudo bash system_config/scripts/p0c_setup_gs_usb.sh` does steps 1-6 
    BitRate=1000000
    ```
    Then `sudo udevadm control --reload && sudo udevadm trigger --action=add --subsystem-match=net && sudo systemctl restart systemd-networkd`. An interface that is already `UP` cannot be renamed by udev; take it down and rename it once: `sudo ip link set canN down && sudo ip link set canN name arm_r`.
-8. Check: `ip -details link show arm_r` shows `state UP`, `can state ERROR-ACTIVE`, `bitrate 1000000`. Not verified yet: names after a reboot and after moving the adapter to another USB port. For the container hand-over use `can_setup.sh --lxd` (see above).
+8. Check: `ip -details link show arm_r` shows `state UP`, `can state ERROR-ACTIVE`, `bitrate 1000000`. Not verified yet: names after a reboot and after moving the adapter to another USB port. Adapters without a real serial (the PEAK PCAN-USB reports `FFFFFFFF`) cannot be told apart by serial: match the USB port instead (`DRIVERS=="peak_usb", KERNELS=="<bus>-<port>:1.0"`, see P2.9), which means the adapter must stay in that port. For the container hand-over use `can_setup.sh --lxd` (see above).
 
 The Anvil tools (`python -m openarm.damiao.monitor` / `arm_motor_check`, in `ros2_ws/third_party/anvil-openarm`, the venv needs `apt install python3.12-venv`) require J8 (gripper) on the bus; without a gripper they exit before doing anything.
 
@@ -491,7 +491,7 @@ verify direction and linearity of the mapping per finger; measure the max poll/c
 
 ### P2.7 Still pending
 
-- Hand CAN: the O6 hands need their own USB-CAN adapters (`hand_r`, `hand_l`); both arms and both hands real at the same time has not been run (see P2.8).
+- Hand CAN: the O6 hands need their own USB-CAN adapters (`hand_r`, `hand_l`); arms and hands on four separate buses were run together on 2026-12-21 (see P2.9).
 - O6 finger angles against the raw 0-255 values were not measured with an angle gauge (only the raw values match the formula).
 - Unplugging a USB-CAN adapter physically (only `ip link set ... down` was tested); the Damiao communication-timeout register is not set (motors do not unload when the bus is lost).
 - Arm mounting on the actual stand (URDF uses the Enactic v2 body) was not measured; the O6 flange offset is a visual estimate.
@@ -552,6 +552,26 @@ Notes:
 - Stopping `ros2 launch` after `ros2_control_node` has exited may need SIGTERM; check for leftover `robot_state_publisher` processes (a stale one keeps publishing an old `/robot_description`).
 - The state broadcasters are configured for 500 Hz; with a 200 Hz `controller_manager` they are limited to 200 Hz and log a warning at start.
 - Motors are enabled (green LED) while the bringup runs and hang freely (no brakes) when it stops; stop it only with the arms hanging or supported.
+
+### P2.9 Arms and hands on separate buses (2026-12-21)
+
+Each O6 hand now has its own PEAK PCAN-USB adapter (`peak_usb`, classic CAN 1 Mbps), so four buses are used: `arm_r`, `arm_l` (gs_usb, matched by USB serial) and `hand_r`, `hand_l`.
+
+| Topic | Result |
+|---|---|
+| Naming | The PEAK adapters report serial `FFFFFFFF`, so the rules match the USB port: `ACTION=="add", SUBSYSTEM=="net", KERNEL=="can*", DRIVERS=="peak_usb", KERNELS=="<bus>-<port>:1.0", NAME="hand_r"` (and `hand_l` for the other port), plus `/etc/systemd/network/10-hand-r.network` and `10-hand-l.network` with `BitRate=1000000`. An interface that is already up has to be taken down and renamed once. Moving an adapter to another port swaps the names; names after a reboot are not verified yet |
+| Container hand-over | Four `nic` devices (`nictype=physical`) in the `control` container. If the container had created `vcan` interfaces (see Pitfalls), restart it once after the real adapters are present |
+| IDs (read-only requests) | Right hand `0x27` on `hand_r`, left hand `0x28` on `hand_l` (3/3 replies each, no reply for the other ID). Both arms: J1-J7 with send IDs `0x01`-`0x07` and receive IDs `0x11`-`0x17`, confirmed with Damiao register reads of ESC_ID / MST_ID (`0x7FF` frames), without any control or disable command |
+| Bringup | `use_mock_hardware:=false use_mock_hands:=false`: all four hardware components `active` with `state_timeout_ms` 200, still active after 2 minutes idle |
+| Bus load (200 Hz) | `arm_r` / `arm_l` 75 % (5600 frames/s each), `hand_r` / `hand_l` 0 % (about 100 frames/s); CAN errors 0 on all four buses |
+| Arms and hands together | Arm `loop23` and both hands counting 1-5-1 run at the same time; the components stay `active`, no ERROR in the log |
+| Fault isolation | `ip link set hand_r down` deactivates only `linker_o6_right_hardware_interface`; both arms and the left hand stay `active` |
+| Hand speed | `speed` / `torque` 255 / 255 (the defaults); the hands finish a 0.9 s stroke per gesture |
+| Arm motion | Arm speed 1.5 rad/s showed no larger position jitter than 0.15 rad/s in `/joint_states` (about 0.1 mrad residual both); visually no tremor at 1.0 rad/s |
+
+Why the arm bus is still limited to about 260 Hz: each arm bus carries 28 frames per cycle (see P2.8), so moving the hands to their own buses removes the hand traffic but does not raise the arm limit. The O6 answers about 500 queries per second, and a model-driven controller (about 10-50 Hz actions) does not need more than 200 Hz arms / 60-100 Hz hands.
+
+Demo: `ros2 run openarm_o6_bringup demo_arms_hands.py` (bringup in `mode:=manual`, arms free to move) runs the arm `loop23` (8 cycles, 1.0 rad/s, about 34 s) and the hand counting (2 rounds, about 22 s) together; options: `--repeat`, `--arm-speed` (max 1.5), `--rounds`, `--stroke`, `--hold`, `--dry-run`.
 
 ---
 
@@ -861,6 +881,8 @@ Validated on the current PTL with `--from p2` before the control container exist
 | USB-CAN adapter (`1d50:606f`) shows in `lsusb` but there is no `canN` interface | The kernel has no `gs_usb` module (`CONFIG_CAN_GS_USB` is not set in the RT kernel); install it with DKMS, see P2.3a |
 | `arm_r` moves the left arm (or the reverse) | The udev names were assigned to the wrong adapters; swap `NAME=` in `90-can.rules`, reload udev and label the adapters physically (P2.8) |
 | O6 hand is deactivated (`no position report`) while the arms run | The hand shares the arm CAN bus and the 200 ms state timeout is missed under load; give the hands their own adapters (P2.8) |
+| The container has `arm_r` / `hand_r` etc. but they are `vcan`, and `lxc config device remove` fails with `did not provide a link property` | `can-up` creates a `vcan` for every missing interface when `/etc/can-up.virtual` exists (`ip -br link show type can` does not list `vcan`; check `ip -d link show <iface>`). Make sure the real adapters exist on the host with the right names, then `lxc restart control` so LXD attaches the `nic` devices |
+| Two PEAK adapters swap `hand_r` / `hand_l` after being moved to another USB port | PEAK adapters have no real serial (`FFFFFFFF`), so the udev rule matches the USB port; keep each adapter in its port and label the ports (P2.9) |
 | The first CAN interface is always renamed to the same name, the second stays `canN` | The udev rule matches `ATTRS{serial}` of the USB controller (a parent device) instead of the adapter; match `ATTRS{idVendor}` + the adapter's own serial |
 | cyclictest in a container shows 60-150 us spikes the host does not | `/dev/cpu_dma_latency` is not visible in the container, so the other cores may enter deep C-states; the host shows the same with a relaxed PM QoS value |
 | ROS env missing in `ssh host "..."` commands | `.bashrc` returns early for non-interactive shells; export `ROS_DOMAIN_ID`, `RMW_IMPLEMENTATION`, `CYCLONEDDS_URI` explicitly |
