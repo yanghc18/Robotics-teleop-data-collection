@@ -74,7 +74,7 @@ ROS 2 packages:
 | Package | Runs in | Purpose |
 |---|---|---|
 | `openarm_o6_description` | LXD `control` | URDF: bimanual OpenARM 2.0 + Linker O6 hands |
-| `openarm_o6_bringup` | LXD `control` | ros2_control bringup (mock or real hardware; `mode:=manual` / `mode:=teleop`), `go_ready.py`, `arm_pose.py`, `o6_count.py`, `demo_arms_hands.py` |
+| `openarm_o6_bringup` | LXD `control` | ros2_control bringup (mock or real hardware; `mode:=manual` / `mode:=teleop`), `go_ready.py`, `arm_pose.py`, `o6_count.py`, `demo_arms_hands.py`, `teleop_enable.sh` (switch between the trajectory controllers and `teleop_safety` + forward controllers for an external retargeter) |
 | `linker_o6_hardware` | LXD `control` | ros2_control plugin for the O6 over SocketCAN, plus a CAN simulator |
 | `teleop_safety` | LXD `control` | 500 Hz safety monitor: e-stop, deadman, command timeout, joint/velocity/workspace limits |
 | `teleop_msgs` | LXD `control` + `teleop` | `TeleopAction`, `SafetyState`, `HandSkeleton` |
