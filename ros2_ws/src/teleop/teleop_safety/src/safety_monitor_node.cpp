@@ -40,6 +40,7 @@ public:
     margin_ = declare_parameter("soft_limit_margin", 0.02);
     max_start_error_ = declare_parameter("max_start_error", 0.2);
     resync_threshold_ = declare_parameter("resync_threshold", 0.05);
+    stop_all_on_fault_ = declare_parameter("stop_all_on_fault", true);
     const auto names = declare_parameter("groups", std::vector<std::string>{});
 
     for (const auto & n : names) {
@@ -236,6 +237,17 @@ private:
       reason = "deadman released";
     }
 
+    // One group without fresh joint states (e.g. a hand whose hardware component was deactivated) holds all groups.
+    if (stop_all_on_fault_ && state == SafetyState::STATE_ACTIVE) {
+      for (const auto & g : groups_) {
+        if (g.initialized && !measured(g, now)) {
+          state = SafetyState::STATE_HOLD;
+          reason = "group faulted (stale joint_states): " + g.name;
+          break;
+        }
+      }
+    }
+
     SafetyState msg;
     for (auto & g : groups_) {
       const auto q = measured(g, now);
@@ -316,6 +328,7 @@ private:
   };
 
   double rate_hz_, command_timeout_, state_timeout_, margin_, max_start_error_, resync_threshold_;
+  bool stop_all_on_fault_{true};
   std::vector<Group> groups_;
   std::map<std::string, Measured> measured_;
   std::optional<TeleopAction> action_;

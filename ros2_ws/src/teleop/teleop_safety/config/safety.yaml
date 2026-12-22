@@ -6,6 +6,7 @@ safety_monitor:
     soft_limit_margin: 0.02   # [rad] inside the URDF limits
     max_start_error: 0.2      # [rad] refuse to engage if the first target is farther than this (per-group override)
     resync_threshold: 0.05    # [rad] while held, follow the measured position if it moved this far (controller switch, sag)
+    stop_all_on_fault: true   # one group without fresh joint states (e.g. a hand) holds every group; false: hold only that group
     groups: [left_arm, right_arm, left_hand, right_hand]
 
     left_arm:
