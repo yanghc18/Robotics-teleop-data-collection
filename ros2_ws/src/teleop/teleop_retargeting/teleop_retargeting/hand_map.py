@@ -35,11 +35,12 @@ class HandMap:
             out.append(lo + float(np.clip(t, 0.0, 1.0)) * (hi - lo))
         return out
 
-    def calibrate(self, names, angles, end):
-        """Store the current glove pose as the 'open' (end=0) or 'closed' (end=1) end of every input range."""
+    def calibrate(self, names, angles, end, joints=None):
+        """Store the current glove pose as the 'open' (end=0) or 'closed' (end=1) end of the input ranges (all O6 joints, or only `joints`)."""
         values = self.input_values(names, angles)
         if values is None:
             return False
         for j, v in values.items():
-            self.spec[j]['in_range'][end] = v
+            if joints is None or j in joints:
+                self.spec[j]['in_range'][end] = v
         return True

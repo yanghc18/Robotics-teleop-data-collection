@@ -21,6 +21,8 @@ from teleop_retargeting.arm_ik import ArmIK
 from teleop_retargeting.hand_map import HandMap
 from teleop_retargeting.mapping import relative_target, rot_z, se3_from_pose, yaw_of
 
+THUMB = ('thumb_cmc_yaw', 'thumb_cmc_pitch')
+
 
 class Side:
     def __init__(self):
@@ -75,6 +77,8 @@ class RetargetNode(Node):
         self.create_service(Trigger, '~/calibrate', self.on_calibrate)
         self.create_service(Trigger, '~/calibrate_hands_open', lambda q, r: self.on_hand_calib(r, 0))
         self.create_service(Trigger, '~/calibrate_hands_closed', lambda q, r: self.on_hand_calib(r, 1))
+        self.create_service(Trigger, '~/calibrate_thumb_open', lambda q, r: self.on_hand_calib(r, 0, THUMB))
+        self.create_service(Trigger, '~/calibrate_thumb_closed', lambda q, r: self.on_hand_calib(r, 1, THUMB))
         self.create_timer(1.0 / self.rate, self.tick)
 
     # --- inputs ------------------------------------------------------------
@@ -116,11 +120,11 @@ class RetargetNode(Node):
         res.success, res.message = True, f'operator yaw {np.degrees(yaw_of(self.head.rotation)):.1f} deg'
         return res
 
-    def on_hand_calib(self, res, end):
+    def on_hand_calib(self, res, end, joints=None):
         done = [s for s, st in self.side.items()
-                if st.skeleton and self.hand_map[s].calibrate(st.skeleton.joint_names, st.skeleton.joint_angles, end)]
+                if st.skeleton and self.hand_map[s].calibrate(st.skeleton.joint_names, st.skeleton.joint_angles, end, joints)]
         res.success = len(done) == len(self.sides)
-        res.message = f"{'closed' if end else 'open'} pose stored for {done}"
+        res.message = f"{'thumb ' if joints else ''}{'closed' if end else 'open'} pose stored for {done}"
         return res
 
     # --- main loop ---------------------------------------------------------

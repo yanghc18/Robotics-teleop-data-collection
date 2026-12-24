@@ -25,6 +25,13 @@ def test_hand_map_calibration():
     assert m.map(['X', 'Y', 'Z'], [0.4, 0.4, 0.5]) == pytest.approx([1.0, 1.0])
 
 
+def test_hand_map_calibration_of_selected_joints_only():
+    m = HandMap(SPEC, ['a', 'b'])
+    assert m.calibrate(['X', 'Y', 'Z'], [0.2, 0.2, 0.9], 0, joints=('a',))
+    assert m.spec['a']['in_range'] == [0.2, 1.0]
+    assert m.spec['b']['in_range'] == [1.0, 0.0]
+
+
 def test_relative_target_translation_and_rotation():
     anchor_op = pin.SE3(np.eye(3), np.array([1.0, 1.0, 1.0]))
     now_op = pin.SE3(rot_z(0.3), np.array([1.1, 1.0, 1.0]))

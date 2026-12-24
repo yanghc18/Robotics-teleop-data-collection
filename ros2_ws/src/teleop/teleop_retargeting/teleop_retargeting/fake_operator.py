@@ -10,7 +10,9 @@ from std_msgs.msg import Bool
 from teleop_msgs.msg import HandSkeleton
 
 FINGERS = ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky']
-GLOVE_JOINTS = [f'{f}{j}' for f in FINGERS for j in ('MCPSpread', 'MCPStretch', 'PIPStretch', 'DIPStretch')]
+# The 20 ergonomics names of the Manus gloves (the thumb has CMC/MCP/IP, the other fingers MCP/PIP/DIP).
+GLOVE_JOINTS = ['ThumbSpread', 'ThumbCMCStretch', 'ThumbMCPStretch', 'ThumbIPStretch'] + [
+    f'{f}{j}' for f in FINGERS[1:] for j in ('Spread', 'MCPStretch', 'PIPStretch', 'DIPStretch')]
 
 
 def pose_msg(stamp, xyz, roll):

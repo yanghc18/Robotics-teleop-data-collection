@@ -1,6 +1,9 @@
 description: Teleop container (pico_bridge, manus_bridge, retargeting, MoveIt2)
 config:
   limits.memory: 8GiB
-devices: {}
-# TODO(P4): add Manus dongle USB passthrough once vendorid/productid is known, e.g.
-#   manus-dongle: {type: usb, vendorid: "xxxx", productid: "xxxx"}
+devices:
+  # Manus Metagloves Pro wireless dongle (also holds the SDK license); matched by id, so any USB port works.
+  manus-dongle:
+    type: usb
+    vendorid: "3325"
+    productid: "0049"
