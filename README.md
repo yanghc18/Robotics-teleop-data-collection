@@ -52,7 +52,7 @@ flowchart LR
   end
 ```
 
-Solid arrows are the control path; dashed arrows are the recording path (`data_recorder` and `episode_manager`, planned in P5). The frame groups the four LXD containers: `control`, `teleop`, `perception-ai` and `data`. `manus_bridge` and the Manus dongle passthrough are pending hardware. The host provides only the real-time kernel, the isolated core, the CAN adapters, Wi-Fi, USB and the PC Service (the headset reaches the PTL on its Wi-Fi interface). `ros2_control`, the safety monitor and the drivers run in the LXD `control` container: its RT thread (`SCHED_FIFO`) is pinned to the isolated core, and the CAN interfaces are passed in as LXD `nic` devices. Containers talk over Cyclone DDS on `lxdbr0`.
+Solid arrows are the control path; dashed arrows are the recording path (`data_recorder` and `episode_manager`, planned in P5). The frame groups the four LXD containers: `control`, `teleop`, `perception-ai` and `data`. `manus_bridge` converts the Manus glove data for the retargeting node. The host provides only the real-time kernel, the isolated core, the CAN adapters, Wi-Fi, USB and the PC Service (the headset reaches the PTL on its Wi-Fi interface). `ros2_control`, the safety monitor and the drivers run in the LXD `control` container: its RT thread (`SCHED_FIFO`) is pinned to the isolated core, and the CAN interfaces are passed in as LXD `nic` devices. Containers talk over Cyclone DDS on `lxdbr0`.
 
 ## Requirements
 
@@ -134,16 +134,16 @@ sudo lxc exec teleop -- bash -c 'source /root/teleop_ws/install/setup.bash; ros2
 | Phase | Description | Status |
 |---|---|---|
 | P0 | Platform setup (Intel Robotics AI Suite Getting Started) | Done; PREEMPT_RT kernel installed, 1 kHz loop (mock) std 0.013 ms, no period > 1.1 ms in 10 min |
-| P1 | LXD containers and DDS networking | Done (`control`, `teleop`, `perception-ai`, `data`); RealSense USB passthrough verified (Manus dongle passthrough pending hardware) |
+| P1 | LXD containers and DDS networking | Done (`control`, `teleop`, `perception-ai`, `data`); RealSense and Manus dongle USB passthrough verified |
 | P2 | Hardware drivers | Done with mock hardware and simulated O6 on vcan, running in LXD `control`; real arms and O6 hands validated on 2026-12-18; on 2026-12-21 arms and hands ran together on four separate CAN buses (arms at 200 Hz, see P2.8 and P2.9) |
 | P3 | Safety layer | Done with mock hardware (acceptance test passed on the host; not re-run in `control`); real-arm tests pending (hardware e-stop button optional) |
-| P4 | Teleoperation (Pico + Manus) | Retargeting chain done with a simulated operator (in-PTL latency ~18 ms); Pico headset + 2 trackers verified live (~90 Hz); `manus_bridge` and the Manus dongle passthrough pending hardware |
+| P4 | Teleoperation (Pico + Manus) | Retargeting chain done with a simulated operator (in-PTL latency ~18 ms); Pico headset + 2 trackers verified live (~90 Hz); Manus gloves verified live (`manus_bridge`, ~120 Hz, both O6 hands follow the gloves); gloves and trackers worn together still to test |
 | P5 | Perception and recording (+ MuJoCo digital twin after hardware validation) | Not started; RealSense cameras verified (3 cameras ~30 fps in LXD) |
 | P6 | Dataset tools (MCAP to LeRobot) | Not started |
 | P7 | AI closed loop (optional) | Not started |
 | P8 | Documentation and delivery | Not started |
 
-Available hardware: the PTL, OpenArm 2.0 x2, Linker O6 x2, Pico 4 Ultra with 2 Motion Trackers, RealSense D435i + D405 x2. Pending: Manus Gloves.
+Available hardware: the PTL, OpenArm 2.0 x2, Linker O6 x2, Pico 4 Ultra with 2 Motion Trackers, Manus Metagloves Pro x2, RealSense D435i + D405 x2.
 
 ## Acknowledgements
 

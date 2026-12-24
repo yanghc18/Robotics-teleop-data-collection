@@ -203,7 +203,7 @@ All files are in [`system_config/`](../system_config):
 | `lxd/preseed.yaml` | `lxdbr0` 10.100.0.1/24 (NAT, no IPv6), 100 GiB btrfs pool `default` |
 | `lxd/profiles/ros2-base.yaml` | `ROS_DOMAIN_ID=42`, `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`, `CYCLONEDDS_URI`, read-only mount of `/etc/cyclonedds/lxd` |
 | `lxd/profiles/control.yaml` | 4 GiB, `limits.kernel.rtprio=99`, `limits.kernel.memlock=unlimited` (RT control container; CAN interfaces are added per instance, see P2.3) |
-| `lxd/profiles/teleop.yaml` | 8 GiB; Manus dongle USB passthrough (TODO: vendor/product id) |
+| `lxd/profiles/teleop.yaml` | 8 GiB; Manus dongle USB passthrough (`3325:0049`, matched by id) |
 | `lxd/profiles/perception-ai.yaml` | 24 GiB, `security.nesting=true`, `gpu` device, NPU `unix-char /dev/accel/accel0`, USB D435i `8086:0b3a`, D405 `8086:0b5b` |
 | `lxd/profiles/data.yaml` | 8 GiB, host `/data` mounted at `/data` with `shift: "true"` |
 | `scripts/p1_setup_lxd.sh` | Idempotent setup script (below) |
@@ -263,7 +263,7 @@ Devices:
 |---|---|
 | `perception-ai`: `ls -l /dev/dri /dev/accel` | `card1`, `renderD128`, `accel0` present (device level only; OpenVINO runtime inside the container is verified in P5/P7) |
 | `data`: `df -h /data`, write test | Host NVMe mounted; writable after adding `shift: "true"` |
-| RealSense / Manus USB | RealSense: see P4.7 (attached when the container starts, no hot-plug); Manus dongle not tested yet (not available) |
+| RealSense / Manus USB | RealSense: see P4.7 (attached when the container starts, no hot-plug); Manus dongle: passes through by id (P4.5a); after it is moved to another USB port the device node is stale, run `lxc restart teleop` |
 
 All containers have snapshot `p1-baseline` (`control` since 2026-12-03).
 
@@ -692,7 +692,7 @@ Topics:
 | Topic | Type | From |
 |---|---|---|
 | `/pico/head_pose`, `/pico/{left,right}_hand_pose` | `geometry_msgs/PoseStamped` (frame `pico_world`, ROS axes) | `pico_bridge` (wrist = motion tracker) |
-| `/manus/{left,right}_hand` | `teleop_msgs/HandSkeleton` (Manus ergonomics, rad) | `manus_bridge` (to do) |
+| `/manus/{left,right}_hand` | `teleop_msgs/HandSkeleton` (Manus ergonomics, rad) | `manus_bridge` |
 | `/teleop/deadman` | `std_msgs/Bool`, published continuously (>= 50 Hz) | keyboard `ros2 topic pub`; optional foot pedal node |
 | `/teleop_action` | `teleop_msgs/TeleopAction`, 100 Hz | `retarget_node` |
 
@@ -708,6 +708,8 @@ Topics:
   the robot's forward direction (uses the head yaw).
 - **Hands**: each O6 joint = linear map of the mean of its glove inputs ([`hand_map.yaml`](../ros2_ws/src/teleop/teleop_retargeting/config/hand_map.yaml)).
   Per-operator calibration: hold the hand open -> `~/calibrate_hands_open`, make a fist -> `~/calibrate_hands_closed`.
+  The thumb has its own two services that touch only the thumb joints: thumb spread away from the index (wide L) ->
+  `~/calibrate_thumb_open`, thumb bent across the palm -> `~/calibrate_thumb_closed`.
 - **Frame conversion** (`pico_bridge`): `input_convention:=openxr` (right-handed, y up, -z forward) or `unity`
   (left-handed); unit-tested against the basis change. Which one XRoboToolkit delivers must be checked on the headset.
 
@@ -750,9 +752,26 @@ The in-PTL part uses ~20 ms of the 100 ms end-to-end budget (mostly the 100 Hz r
 |---|---|
 | Pico 4 Ultra + 2 Motion Trackers | Verified live (P4.6): serial mapping, `input_convention:=openxr`, ~90 Hz, rotations, tracking-loss handling, facing calibration. Still open: edge-of-area behavior |
 | Foot pedal (optional) | Pick a USB pedal; node publishing `/teleop/deadman` at >= 50 Hz; USB passthrough into LXD `teleop` |
-| Manus | `manus_bridge` with the Manus Linux SDK (ergonomics -> `HandSkeleton`, deg -> rad); dongle passthrough (P1 profile TODO); per-operator calibration |
+| Manus | Verified 2026-12-24 (P4.5a): two Metagloves Pro, ~120 Hz, both O6 hands follow the gloves with the safety layer active. Still open: Manus gloves and Motion Trackers worn together |
 | Robot | `translation_scale`, ready pose, workspace box, IK tracking on the real arms |
 | End to end | latency < 100 ms (slow-motion video of operator and robot), pick-and-place |
+
+### P4.5a Manus gloves in the `teleop` container (verified 2026-12-24)
+
+The MANUS SDK is proprietary (Manus Software License Agreement) and is not part of this repository. Download
+`MANUS_Core_<version>_SDK_Linux` from Manus and build its ROS2 package in `/root/teleop_ws/src`:
+
+| Step | Command / note |
+|---|---|
+| Dependencies | `apt-get install -y libusb-1.0-0-dev libudev-dev libcurl4-openssl-dev libncurses-dev zlib1g-dev libzmq3-dev` (`libManusSDK-amd64.so` links `libzmq` even in integrated mode) |
+| Build | copy the SDK's `ROS2 package` folder (x86_64 only) to `/root/teleop_ws/src/manus_sdk/ros2_package`, then `colcon build --symlink-install --packages-select manus_ros2_msgs manus_ros2 manus_bridge` |
+| Run | `ros2 run manus_ros2 manus_data_publisher` (integrated mode, ~120 Hz, topics `manus_glove_<n>`), then `ros2 run manus_bridge manus_bridge_node` |
+| Bridge | `manus_bridge` finds every `manus_ros2_msgs/msg/ManusGlove` topic, sorts by `side` and publishes `/manus/{left,right}_hand` (`HandSkeleton`, degrees converted to radians; parameter `angle_unit`) |
+| Dongle and license | The Metagloves Pro wireless dongle (`3325:0049`) also holds the SDK license (all features enabled), so the integrated mode needs nothing else. The LXD `usb` device `manus-dongle` in the `teleop` profile matches it by id and no udev rule was needed. After the dongle moves to another USB port the device number changes and the container keeps the stale node: `lxc restart teleop`. Do not plug it into the CAN hub: re-plugging made the hub re-enumerate, the `control` container lost its four CAN interfaces and the running bringup kept going on dead interfaces with frozen `/joint_states`; recover with `lxc restart control` and a new bringup |
+| Calibration (per operator) | Hand flat open -> `calibrate_hands_open`; fist -> `calibrate_hands_closed`; then the thumb only: spread away from the index (wide L) -> `calibrate_thumb_open`, bent across the palm toward the little finger -> `calibrate_thumb_closed`. The values live in the `retarget_node` memory and are lost when it restarts |
+| Verified | Two gloves, 20 ergonomics values each (degrees; thumb `ThumbSpread`, `ThumbCMCStretch`, `ThumbMCPStretch`, `ThumbIPStretch`, other fingers `...Spread`, `...MCPStretch`, `...PIPStretch`, `...DIPStretch`), `/manus/{left,right}_hand` ~120 Hz, `/teleop_action` ~100 Hz. Real O6 hands with forward controllers and the safety layer (arms holding): open, fist, single finger, pinch and thumb follow the gloves, no safety fault |
+| Known limits | `ThumbSpread` has a narrow range between the thumb extremes, so the thumb yaw reaches its limit easily; fast thumb moves lag the command (safety rate limit); at a full fist the middle finger and one index finger stop about 0.4 rad short without an object |
+| Still to do | Gloves and Pico Motion Trackers worn together (T9 step 9) |
 
 ### P4.6 XRoboToolkit PC Service (host)
 
