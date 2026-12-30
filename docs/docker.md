@@ -119,6 +119,11 @@ Build context = repo root.
 
 Operation (replaces the `lxc exec` lines in P2.4 / P4.3 / P4.5a):
 
+> **Warning: the arms move when the bringup starts.** With `use_mock_hardware:=false` the arm driver enables the motors
+> and drives all 14 joints to zero (hanging straight down) within about 2 s, from wherever they are. Before launching:
+> hang the arms close to that pose, clear the space around them and keep someone at the motor power switch.
+> Stopping the bringup disables the motors; if a CAN adapter drops out, only cutting motor power stops the arms.
+
 ```bash
 cd docker
 docker compose up -d                                                      # idle containers
@@ -171,9 +176,18 @@ bash system_config/scripts/p0b_setup_rt_kernel.sh && sudo reboot
 # 5. After the reboot: gs_usb driver; re-run p1d so that CONTROL_CPUS follows the isolated core
 sudo bash system_config/scripts/p0c_setup_gs_usb.sh
 sudo -E bash system_config/scripts/p1d_setup_docker.sh
-# 6. CAN names + 1 Mbps on the host (plug in arm_r, arm_l, hand_r, hand_l when asked; --virtual without hardware)
+# 6. CAN names + 1 Mbps on the host: unplug all four adapters first (see below; --virtual without hardware)
 sudo bash system_config/scripts/can_setup.sh
 ```
+
+CAN adapters (step 6): plug them in one by one when the script asks, in the order `arm_r`, `arm_l`, `hand_r`, `hand_l`.
+
+| Adapter | Named by | After the first run |
+|---|---|---|
+| `arm_r`, `arm_l` (candleLight, `gs_usb`) | USB serial | Any USB port |
+| `hand_r`, `hand_l` (PEAK PCAN-USB, serial `FFFFFFFF`) | USB port | Keep each in the same port; swapping them swaps left and right. A hub may move to another PTL socket |
+
+The rules are in `/etc/udev/rules.d/90-can.rules`; delete an adapter's line there to register it again. Label the adapters and hub ports.
 
 `HOST_DDS=docker` (default when LXD is not installed) points the host shell (`# teleop-ros-env` in `~/.bashrc`) to
 `/etc/cyclonedds/docker/cyclonedds.xml`; with LXD still installed `p1d` leaves the host shell alone.
