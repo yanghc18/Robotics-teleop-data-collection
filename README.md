@@ -15,7 +15,7 @@ Teleoperation and multi-modal data collection platform built on Intel PTL + Inte
 | XR | Pico 4 Ultra (head) + 2 Pico Motion Trackers (wrists); deadman / clutch from the keyboard (foot pedal optional) |
 | Hand mocap | Manus Gloves (Linux SDK) |
 | Cameras | RealSense D435i (head), RealSense D405 x2 (wrists) |
-| Containers | Hybrid: the host keeps the RT kernel, CPU isolation, CAN adapters, Wi-Fi, USB and the XRoboToolkit PC Service; ros2_control, teleoperation, perception and data tools run in four containers. Validated on LXD; the Docker stack ([docs/docker.md](docs/docker.md)) replaces it on new PTLs |
+| Containers | Hybrid: the host keeps the RT kernel, CPU isolation, CAN adapters, Wi-Fi, USB and the XRoboToolkit PC Service; ros2_control, teleoperation, perception and data tools run in four containers. Validated on LXD; the Docker stack ([docs/docker.md](docs/docker.md)) replaces it on new PTLs (re-validation with hardware partly done) |
 
 ## Architecture
 
@@ -126,17 +126,22 @@ sudo lxc exec teleop -- bash -c 'source /root/teleop_ws/install/setup.bash; ros2
 
 | Check | How | Expected |
 |---|---|---|
-| Safety layer | `ros2 run teleop_safety safety_test.py` (mock hardware, in `control`) | all 7 tests pass (passed on the host before the move to LXD; not re-run in `control` yet) |
-| 1 kHz loop | see the RT kernel section in [docs/setup_steps.md](docs/setup_steps.md); `system_config/tests/cm_period_check.py` inside `control` with `mode:=manual` | std ~0.011 ms, max period ~1.15 ms in 10 min (mock); the host-only baseline was std 0.013 ms, max 1.09 ms |
+| Safety layer | `ros2 run teleop_safety safety_test.py` in `control` (`mode:=teleop`) | all 7 tests pass (real arms in LXD, 2026-12-22; mock hardware in Docker, 2026-12-30) |
+| 200 Hz loop | `system_config/tests/cm_period_check.py` inside `control` with `mode:=manual` | period std ~0.02 ms, max ~5.2 ms in 10 min with real arms (LXD and Docker) |
 | RealSense in LXD | `system_config/tests/rs_stream_check.py` inside `perception-ai` (usage in [docs/setup_steps.md](docs/setup_steps.md), P4.7) | all cameras listed, ~30 fps each, metadata present |
 | Pico + trackers | `pico_bridge_node` with the headset (P4.6) | poses at ~90 Hz |
 
 ## Known Limitations
 
+- With real arms, starting the bringup moves all arm joints to zero within about 2 s (see the warning in [docs/docker.md](docs/docker.md), section 4).
+- Docker stack: commanded motion on the real arms, teleoperation, MANUS, Pico and RealSense are not re-validated yet.
+
+LXD (legacy) path:
+
 - RealSense cameras are attached to `perception-ai` only when the container starts; after plugging a camera run `sudo lxc restart perception-ai`.
 - The CAN interfaces are handed to `control` as LXD `nic` devices: the container does not start while an adapter is missing, and after re-plugging one it needs `sudo lxc restart control`. bitrate / up inside the container (`can-up.service`) was verified with real adapters (arm adapters via the `gs_usb` DKMS module and both O6 hand adapters, PEAK PCAN-USB named by USB port, see P2.9 in the setup steps).
 - LXD does not give isolated cores to a container; `lxd_pin_cpuset.sh` (a systemd service) grants them. `cpu_affinity: [N]` in `controllers.yaml` needs the container to see more than N CPUs, so the cpuset is `0-N`.
-- In `control` the 1 kHz loop has a slightly heavier tail than on the bare host (max ~1.15 ms vs ~1.09 ms; 0.1% of periods above 1.1 ms in a not directly comparable run). A process holding `/dev/cpu_dma_latency` is not set up yet.
+- At 1 kHz with mock hardware (the loop now runs at 200 Hz) `control` had a slightly heavier tail than the bare host (max ~1.15 ms vs ~1.09 ms; 0.1% of periods above 1.1 ms in a not directly comparable run). A process holding `/dev/cpu_dma_latency` is not set up yet.
 - The apt / ROS librealsense packages cannot see the cameras in LXD (V4L2 backend); `p4c_setup_rsusb.sh` builds the RSUSB backend instead.
 - The PTL has two USB 3 controllers, so three cameras cannot each have their own.
 - Both arms and both O6 hands were tested on real hardware ([docs/setup_steps.md](docs/setup_steps.md) P2.8, P2.9). On the shared arm buses the O6 hands are not reliable once the arms run; with the hands on their own USB-CAN adapters (2026-12-21) all four hardware components stay active while arms and hands move together. The arm loop runs at 200 Hz (classic CAN limit about 260 Hz).

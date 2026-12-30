@@ -16,7 +16,13 @@
 | XR | Pico 4 Ultra (head pose over Wi-Fi 6/6E) + 2 Pico Motion Trackers (strapped to the wrists / glove backs, wrist poses); deadman / clutch published from the keyboard by an assistant (`/teleop/deadman`), foot pedal optional (not purchased yet) |
 | Hand mocap | Manus Gloves (Manus Linux SDK, dongle connected directly to PTL via USB) |
 | Cameras | Head: RealSense D435i x1; Wrists: RealSense D405 x2 (one per hand) |
-| Container solution | **Confirmed: LXD Hybrid (Host + LXD)** |
+| Container solution | **Confirmed: LXD Hybrid (Host + LXD)**; replaced by Docker on new PTLs (2026-12-30, [docker.md](docker.md)) |
+
+> **Changes since the original design (status 2026-12-30).** The diagrams and container analysis below keep the original design where it differs:
+> - ros2_control, the drivers and the safety monitor run in a fourth container, `control` (2026-12-03), not on the host.
+> - The control loop runs at 200 Hz; classic CAN at 1 Mbps limits one arm bus to about 260 Hz.
+> - Each O6 hand has its own CAN adapter.
+> - New PTLs use Docker instead of LXD; the re-validation with hardware is partly done ([docker.md](docker.md), sections 7 and 9).
 
 Assumptions and decisions:
 - A single PTL 368H handles real-time control, perception, and recording; model training runs on an offline GPU server.
@@ -123,7 +129,7 @@ flowchart LR
 |---|:-:|:-:|:-:|---|
 | OpenARM SDK (openarm_can) | ✅ | | | Same process as hardware interface; needs RT and direct CAN access |
 | SocketCAN | ✅ | | | Kernel netdev; host manages bitrate (systemd-networkd) and udev naming |
-| OpenARM Driver (openarm_hardware) | ✅ | | | ros2_control plugin, 1 kHz RT loop |
+| OpenARM Driver (openarm_hardware) | ✅ | | | ros2_control plugin, 200 Hz RT loop |
 | Linker Driver (linker_o6_hardware) | ✅ | | | Same as above; shares controller_manager |
 | ros2_control | ✅ | | | RT threads, CPU isolation |
 | MoveIt2 (Servo / Planning) | | ✅ teleop | | Not hard real-time; same domain as retargeting |
@@ -140,9 +146,9 @@ flowchart LR
 | Package | Node | Interface | Message Type | Rate | Responsibility |
 |---|---|---|---|---|---|
 | `openarm_description` | - | URDF/xacro | - | - | Dual arm + O6 hand model, TF, camera extrinsics |
-| `openarm_hardware` | (plugin) | SystemInterface | - | 1 kHz | OpenARM CAN I/O, position/velocity/torque interfaces |
+| `openarm_hardware` | (plugin) | SystemInterface | - | 200 Hz | OpenARM CAN I/O, position/velocity/torque interfaces |
 | `linker_o6_hardware` | (plugin) | SystemInterface | - | 100-200 Hz | O6 hand 6-DoF control and state |
-| `openarm_bringup` | `controller_manager`, `robot_state_publisher` | launch / yaml | - | 1 kHz | Controller configuration and startup |
+| `openarm_bringup` | `controller_manager`, `robot_state_publisher` | launch / yaml | - | 200 Hz | Controller configuration and startup |
 | `pico_bridge` | `pico_bridge_node` | UDP/WebSocket → ROS | `geometry_msgs/PoseStamped`, `sensor_msgs/Joy` | 72-90 Hz | Receive Pico head/controller/hand pose, frame conversion |
 | `manus_bridge` | `manus_bridge_node` | Manus SDK → ROS | `teleop_msgs/HandSkeleton` | 90-120 Hz | Finger skeleton and joint angles |
 | `teleop_retargeting` | `arm_retarget_node`, `hand_retarget_node` | sub pose / skeleton, pub cmd | `teleop_msgs/TeleopAction`, `trajectory_msgs/JointTrajectory` | 100-200 Hz | Wrist pose → arm IK; fingers → O6 joint mapping |
@@ -175,7 +181,7 @@ sequenceDiagram
   RT->>RT: frame alignment + filtering + IK (100-200Hz)
   RT->>S: /teleop_action
   S->>C: filtered command (500Hz interpolation)
-  C->>C: 1kHz control loop → CAN
+  C->>C: 200 Hz control loop → CAN
 ```
 
 ### 5.1 Pico4 Tracking
@@ -197,7 +203,7 @@ sequenceDiagram
 
 | Module | Rate | Notes |
 |---|---|---|
-| ros2_control (OpenARM) | 1 kHz | RT thread on isolated core 3 |
+| ros2_control (OpenARM) | 200 Hz | RT thread on isolated core 3 |
 | Safety monitor / interpolation | 500 Hz | Fills gaps from lower-rate upstream commands |
 | Linker O6 control | 100-200 Hz | Depends on O6 communication capability |
 | Retargeting / IK | 100-200 Hz | Upsampled to controller |
@@ -374,8 +380,8 @@ ros2_ws/
     │   ├── teleop_msgs/               # ✅ host + LXD
     │   ├── teleop_safety/             # ✅ host
     │   ├── teleop_retargeting/        # ✅ LXD teleop
-    │   ├── pico_bridge/               # ✅ LXD teleop (headset verification pending)
-    │   └── manus_bridge/              # ⏳ LXD teleop
+    │   ├── pico_bridge/               # ✅ LXD teleop
+    │   └── manus_bridge/              # ✅ LXD teleop
     ├── perception/
     │   ├── camera_bringup/            # ⏳ LXD perception-ai
     │   └── vla_runtime/               # ⏳ LXD perception-ai

@@ -1,8 +1,8 @@
 # Docker Migration Plan (replaces the LXD containers)
 
 Status (2026-12-30): implemented ([`docker/`](../docker), [`p1d_setup_docker.sh`](../system_config/scripts/p1d_setup_docker.sh),
-Docker path in [`setup_ptl.sh`](../system_config/scripts/setup_ptl.sh)); results on the PTL are in
-[section 9](#9-first-run-on-the-ptl-2026-12-30). The LXD setup (P1, P2c, P4, P4c in [setup_steps.md](setup_steps.md)) is the
+Docker path in [`setup_ptl.sh`](../system_config/scripts/setup_ptl.sh)); results on the PTL, with mock and with real
+arms and hands, are in [section 9](#9-first-run-on-the-ptl-2026-12-30). The LXD setup (P1, P2c, P4, P4c in [setup_steps.md](setup_steps.md)) is the
 validated baseline until the Docker stack passes the re-validation in
 [section 7](#7-re-validation-before-the-lxd-scripts-become-legacy).
 
@@ -63,7 +63,6 @@ through the device cgroup rule (row 8).
 | 16 | `lxd_backup.sh export/import` | Not needed (rebuild from repo); optional `docker save` / `docker load` for offline PTLs | |
 | 17 | Proxy in `/etc/environment` inside each container | Build args `http_proxy/https_proxy/no_proxy` from `docker/.env`; engine proxy in `/etc/systemd/system/docker.service.d/http-proxy.conf` | Predefined build args are not stored in the image |
 | 18 | `lxc exec control -- bash -ic '...'` | `docker compose exec control bash -ic '...'` | `.bashrc` sources `/opt/ros/jazzy` and the workspace; the entrypoint does the same for the main command |
-| 19 | `lxc restart control` after the CAN hub re-enumerates | Stop and relaunch the bringup only (interfaces return on the host by themselves) | Frozen `/joint_states` on a dead interface is a driver issue and stays open |
 
 ---
 
@@ -145,7 +144,6 @@ bind-mount `ros2_ws/src` and build in the container (not the default).
 |---|---|
 | MANUS SDK is proprietary | Separate target `teleop-manus` + named build context; images stay local; `.dockerignore` excludes `MANUS_Core_*/` |
 | MANUS calibration lives in `retarget_node` memory | Unchanged by Docker; persisting it (file on a volume) is a separate improvement |
-| CAN hub re-enumeration freezes `/joint_states` while bringup keeps running | Host networking makes the interfaces come back without a container restart, but the bringup still has to be restarted; a driver-side fault on CAN errors stays open |
 | Container-only edits on the current PTL (from 2026-12-18 tuning) | Checked 2026-12-30: the sources in LXD `control` match the repo (only comments differ; the old values are kept as `*.bak*` files) |
 | `controllers.yaml` `update_rate` | Repo has 200 Hz (validated, T5); no action |
 | RT tail latency (`/dev/cpu_dma_latency`) | Optional device row 7; measure |
@@ -215,19 +213,19 @@ BIOS settings, SSH keys, hostname / IP, Pico Wi-Fi access point and the PTL wire
 
 Run on the same PTL (stop LXD `control` first: the CAN interfaces can belong to only one side).
 
-| Check | Baseline (LXD) | Pass |
-|---|---|---|
-| DDS host <-> each container, container <-> container (P1.3) | OK | OK |
-| `ulimit -r`, `sched_getaffinity` = 4 CPUs, RT thread `FF 50` on core 3 | P2.2 | same |
-| 1 kHz / 200 Hz loop, 600k cycles (`cm_period_check.py`) | P2.2: std 0.011 ms, 0.096 % > 1.1 ms | not worse |
-| CAN bus load 200 Hz, 10 min, 0 overruns | T5 | same |
-| P3 `safety_test.py` | 7 / 7 pass | 7 / 7 |
-| In-PTL latency (`latency_probe`, P4.4) | ~18 ms | <= 20 ms |
-| MANUS `/manus/*_hand` rate; dongle re-plug without container restart | ~120 Hz; LXD needs restart | ~120 Hz; no restart |
-| Pico poses via PC Service | ~90 Hz | ~90 Hz |
-| RealSense 3 cameras (`rs_stream_check.py`) | ~30 fps each | same |
-| OpenVINO devices in `perception-ai` | CPU, GPU, NPU | same |
-| Real arms: `go_ready`, O6 follow test (T9 steps 7-8) | pass | pass |
+| Check | Baseline (LXD) | Pass | Docker, 2026-12-30 |
+|---|---|---|---|
+| DDS host <-> each container, container <-> container (P1.3) | OK | OK | Pass |
+| `ulimit -r`, `sched_getaffinity` = 4 CPUs, RT thread `FF 50` on core 3 | P2.2 | same | Pass |
+| 1 kHz / 200 Hz loop, 600k cycles (`cm_period_check.py`) | P2.2: std 0.011 ms, 0.096 % > 1.1 ms (1 kHz); T5: std 0.016-0.021 ms (200 Hz) | not worse | 200 Hz, 120k cycles with real arms: std 0.021 ms |
+| CAN bus load 200 Hz, 10 min, 0 overruns | T5: 75 % | same | Pass for the arm buses: 75 %, no errors, no overrun (left hand simulated) |
+| P3 `safety_test.py` | 7 / 7 pass | 7 / 7 | 7 / 7 with mock hardware; not run on the real arms |
+| In-PTL latency (`latency_probe`, P4.4) | ~18 ms to `/joint_states` | <= 20 ms | Open: 27.2 ms mean (mock, 200 Hz loop; the baseline was taken at 1 kHz) |
+| MANUS `/manus/*_hand` rate; dongle re-plug without container restart | ~120 Hz; LXD needs restart | ~120 Hz; no restart | Not run |
+| Pico poses via PC Service | ~90 Hz | ~90 Hz | Not run |
+| RealSense 3 cameras (`rs_stream_check.py`) | ~30 fps each | same | Not run |
+| OpenVINO devices in `perception-ai` | CPU, GPU, NPU | same | Pass |
+| Real arms: `go_ready`, O6 follow test (T9 steps 7-8) | pass | pass | Not run (the arms only moved to zero at bringup) |
 
 When all rows pass: mark `p1_setup_lxd.sh`, `p2c_setup_control_lxd.sh`, `p4_setup_teleop_lxd.sh`, `p4c_setup_rsusb.sh`,
 `can_up.sh`, `lxd_pin_cpuset.sh`, `lxd_backup.sh` and `system_config/lxd/` as legacy, and update README, setup_steps
@@ -243,7 +241,7 @@ When all rows pass: mark `p1_setup_lxd.sh`, `p2c_setup_control_lxd.sh`, `p4_setu
 | 2 | `docker/` files, `.dockerignore` | Done |
 | 3 | `p1d_setup_docker.sh`, `setup_ptl.sh` Docker path (`LEGACY_LXD=1` for LXD), `can_setup.sh` fetches the Anvil script when the host has no `third_party` checkout | Done |
 | 4 | Re-validation without hardware (section 9) | Done |
-| 5 | Re-validation with hardware: CAN / real arms, MANUS, Pico, RealSense (section 7) | Open: the arms, hands, MANUS dongle and cameras were not connected on 2026-12-30 |
+| 5 | Re-validation with hardware: CAN / real arms, MANUS, Pico, RealSense (section 7) | Partly done 2026-12-30: CAN and bringup with real arms and hands. Open: commanded motion, `safety_test.py` and latency on the real arms, MANUS, Pico, RealSense |
 | 6 | Mark the LXD scripts legacy, update the architecture diagram | After item 5 |
 | 7 | Optional: hold `/dev/cpu_dma_latency` for the control loop | Open |
 
@@ -268,7 +266,17 @@ The checks with mock hardware ran on ROS domain 43, next to the LXD stack on dom
 | `teleop` | `xrobotoolkit_sdk`, `pinocchio` import; unit tests 11 passed, 2 skipped; PC Service gRPC `127.0.0.1:60061` reachable from the container (host network); MANUS packages built |
 | `perception-ai` | OpenVINO 2026.5.0: CPU (Core Ultra X7 368H), GPU (Arc B390), NPU (AI Boost); `/dev/dri`, `/dev/accel/accel0` with the `render` group |
 | `data` | `ros2 bag record -s mcap` to `/data`: 8 messages, files owned by the host user |
-| Not tested (hardware not connected) | CAN / real arms and hands, MANUS gloves, Pico headset, RealSense cameras |
+| Not tested in this run (hardware not connected) | CAN / real arms and hands (see below), MANUS gloves, Pico headset, RealSense cameras |
+
+### With real arms and hands (same day, domain 42, LXD `control` stopped)
+
+| Check | Result |
+|---|---|
+| CAN | `arm_r`, `arm_l`, `hand_r`, `hand_l` stay on the host at 1 Mbps and are used from `control` directly (host network). J1-J7 on both arms and both hands answer ID queries; the left hand was silent for part of the day and came back (cause not found) |
+| Bringup, both arms and right hand real, left hand simulated, 10 min (120001 cycles) | Period std 0.021 ms, p99.9 5.12 ms, max 5.16 ms, none above 5.5 ms; CM `total_time` mean 366 us / max 556 us (LXD T5: 361 / 455 us); arm bus load 75 % (max 77 %); 0 CAN errors, no overrun; RT thread `FF 50` on core 3 |
+| Bringup, all four devices real | 8 / 8 controllers and 4 / 4 hardware components active; no 10 min run |
+| Startup and stop | The arms move to zero at bringup (section 4); after stopping, all 14 arm motors report disabled |
+| Not tested | Trajectories / `go_ready`, finger motion, `safety_test.py` and latency on the real arms, teleoperation |
 
 ### Pitfalls found
 
