@@ -1,0 +1,14 @@
+.git
+**/.git
+MANUS_Core_*/
+internal/
+ros2_ws/build
+ros2_ws/install
+ros2_ws/log
+ros2_ws/src/openarm_*
+ros2_ws/third_party
+**/__pycache__
+**/*.pyc
+docker/.env
+equipment_test.md
+plan.md

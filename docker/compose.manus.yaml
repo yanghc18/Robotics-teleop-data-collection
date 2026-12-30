@@ -1,0 +1,8 @@
+# Builds the teleop image with the proprietary MANUS SDK (local image only, never push it).
+# Enable with COMPOSE_FILE=compose.yaml:compose.manus.yaml and MANUS_SDK_DIR in .env.
+services:
+  teleop:
+    build:
+      target: teleop-manus
+      additional_contexts:
+        manus_sdk: ${MANUS_SDK_DIR:?set MANUS_SDK_DIR to the MANUS_Core_<version>_SDK_Linux folder}

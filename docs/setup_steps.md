@@ -832,6 +832,10 @@ Results (2026-12-02, D435if + 2x D405, firmware 5.17.x, USB 3.2):
 
 ## Migrating to a new PTL
 
+New PTLs use the Docker stack: see [docker.md](docker.md) (section 6 has the install steps; `setup_ptl.sh` runs the
+Docker path by default). This section describes the LXD path (`LEGACY_LXD=1`), which stays the validated baseline
+until the Docker stack has been re-validated with the hardware.
+
 Everything on the host is reproducible from this repo; LXD containers and `/data` can be copied over instead of rebuilt.
 
 ### What moves how
@@ -861,7 +865,7 @@ sudo bash ~/Robotics-teleop-data-collection/system_config/scripts/lxd_backup.sh 
 sudo apt-get install -y git
 git clone https://github.com/yanghc18/Robotics-teleop-data-collection.git ~/Robotics-teleop-data-collection
 cd ~/Robotics-teleop-data-collection
-PROXY=<PROXY> NO_PROXY_EXTRA=<LOCAL_SUBNETS> bash system_config/scripts/setup_ptl.sh   # omit PROXY outside the corporate network
+LEGACY_LXD=1 PROXY=<PROXY> NO_PROXY_EXTRA=<LOCAL_SUBNETS> bash system_config/scripts/setup_ptl.sh   # omit PROXY outside the corporate network
 # after a failure: fix, then  bash system_config/scripts/setup_ptl.sh --from p1   (or p2, p2c, p4, p4b, p4c)
 # re-login (render, lxd groups)
 sudo bash system_config/scripts/can_setup.sh --lxd                                    # plug in arm_r, arm_l, hand_r, hand_l (--virtual --lxd without hardware)

@@ -1,0 +1,82 @@
+# Teleop stack (replaces the LXD containers). Run from this directory:
+#   docker compose build && docker compose up -d
+#   docker compose exec control bash -ic 'ros2 launch openarm_o6_bringup bringup.launch.py'
+# Containers start idle; nothing that moves the robot starts automatically.
+# Variables come from .env (written by system_config/scripts/p1d_setup_docker.sh, template .env.example).
+name: rtdc
+
+x-build: &build
+  context: ..
+  dockerfile: docker/Dockerfile
+  network: host
+  args:
+    http_proxy: ${http_proxy:-}
+    https_proxy: ${https_proxy:-}
+    no_proxy: ${no_proxy:-}
+
+x-common: &common
+  network_mode: host
+  init: true
+  restart: unless-stopped
+  environment:
+    ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-42}
+
+services:
+  control:
+    <<: *common
+    build: { <<: *build, target: control }
+    image: rtdc/control:latest
+    # SCHED_FIFO for the ros2_control RT thread; the CAN interfaces are host interfaces (host network).
+    cap_add: [SYS_NICE, IPC_LOCK]
+    ulimits:
+      rtprio: 99
+      memlock: -1
+    # Must be 0-N for cpu_affinity [N] in controllers.yaml; N is the isolated core (p0b_setup_rt_kernel.sh).
+    cpuset: ${CONTROL_CPUS:-0-3}
+    mem_limit: 4g
+    volumes:
+      - ros-logs-control:/root/.ros/log
+
+  teleop:
+    <<: *common
+    build: { <<: *build, target: teleop }
+    image: rtdc/teleop:latest
+    # Live /dev/bus/usb: the MANUS dongle can be re-plugged without restarting the container.
+    device_cgroup_rules: ["c 189:* rmw"]
+    mem_limit: 8g
+    volumes:
+      - /dev/bus/usb:/dev/bus/usb
+      - /run/udev:/run/udev:ro
+      - ros-logs-teleop:/root/.ros/log
+
+  perception-ai:
+    <<: *common
+    build: { <<: *build, target: perception-ai }
+    image: rtdc/perception-ai:latest
+    devices:
+      - /dev/dri:/dev/dri
+      - /dev/accel/accel0:/dev/accel/accel0
+    group_add: ["${RENDER_GID:-992}"]
+    device_cgroup_rules: ["c 189:* rmw"]
+    mem_limit: 24g
+    volumes:
+      - /dev/bus/usb:/dev/bus/usb
+      - /run/udev:/run/udev:ro
+      - ros-logs-perception:/root/.ros/log
+
+  data:
+    <<: *common
+    build: { <<: *build, target: data }
+    image: rtdc/data:latest
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    environment:
+      ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-42}
+      HOME: /tmp
+    mem_limit: 8g
+    volumes:
+      - /data:/data
+
+volumes:
+  ros-logs-control:
+  ros-logs-teleop:
+  ros-logs-perception:

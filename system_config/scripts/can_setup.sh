@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Bring up the 4 CAN buses (all classic CAN 1 Mbps): arm_r/arm_l = Anvil OpenArm 2.0, hand_r/hand_l = Linker O6.
 # The ros2_control stack runs in the LXD 'control' container, so with --lxd the interfaces are handed to it
-# (LXD nic type 'physical': an interface leaves the host while the container runs). Without --lxd they stay on the host.
+# (LXD nic type 'physical': an interface leaves the host while the container runs). Without --lxd they stay on the host,
+# which is what the Docker stack uses (host network, docs/docker.md).
 # Usage: sudo ./can_setup.sh                    # real USB-CAN adapters on the host (first run: plug in one by one when prompted)
 #        sudo ./can_setup.sh --virtual          # vcan interfaces on the host, for testing without hardware
 #        sudo ./can_setup.sh --lxd              # real adapters: host udev names, then pass them to the control container
@@ -14,16 +15,25 @@ set -euo pipefail
 IFACES=(arm_r arm_l hand_r hand_l)
 C=control
 SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
-ANVIL_SETUP="$(cd "$(dirname "$0")/../.." && pwd)/ros2_ws/third_party/anvil-openarm/scripts/setup_can.sh"
+WS="$(cd "$SCRIPTS/../.." && pwd)/ros2_ws"
+ANVIL_SETUP="$WS/third_party/anvil-openarm/scripts/setup_can.sh"
 VIRTUAL=0
 LXD=0
 for a in "$@"; do
   case "$a" in
     --virtual) VIRTUAL=1 ;;
     --lxd) LXD=1 ;;
-    *) sed -n '3,9p' "$0" >&2; exit 1 ;;
+    *) sed -n '3,10p' "$0" >&2; exit 1 ;;
   esac
 done
+
+# Anvil's setup_can.sh comes from third_party.repos; the host has no checkout when the stack runs in containers.
+if [ "$VIRTUAL" -eq 0 ] && [ ! -f "$ANVIL_SETUP" ]; then
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q git python3-vcstool >/dev/null
+  mkdir -p "$WS/third_party" && touch "$WS/third_party/COLCON_IGNORE"
+  (cd "$WS" && vcs import --skip-existing third_party < third_party.repos)
+  [ -n "${SUDO_USER:-}" ] && chown -R "$SUDO_USER:" "$WS/third_party"
+fi
 
 if [ "$LXD" -eq 1 ]; then
   # Kernel modules are loaded by the host; the container only creates / uses the interfaces.

@@ -1,2 +1,5 @@
 # Proprietary MANUS SDK download (Manus Software License Agreement), never commit it
 MANUS_Core_*/
+# Machine-specific files written by p1d_setup_docker.sh
+docker/.env
+docker/perception-ai/apt/

@@ -15,7 +15,7 @@ Teleoperation and multi-modal data collection platform built on Intel PTL + Inte
 | XR | Pico 4 Ultra (head) + 2 Pico Motion Trackers (wrists); deadman / clutch from the keyboard (foot pedal optional) |
 | Hand mocap | Manus Gloves (Linux SDK) |
 | Cameras | RealSense D435i (head), RealSense D405 x2 (wrists) |
-| Containers | LXD Hybrid: the host keeps the RT kernel, CPU isolation, CAN adapters, Wi-Fi, USB and the XRoboToolkit PC Service; ros2_control, teleoperation, perception and data tools run in four LXD containers |
+| Containers | Hybrid: the host keeps the RT kernel, CPU isolation, CAN adapters, Wi-Fi, USB and the XRoboToolkit PC Service; ros2_control, teleoperation, perception and data tools run in four containers. Validated on LXD; the Docker stack ([docs/docker.md](docs/docker.md)) replaces it on new PTLs |
 
 ## Architecture
 
@@ -66,7 +66,8 @@ Solid arrows are the control path; dashed arrows are the recording path (`data_r
 | Path | Content |
 |---|---|
 | [docs/](docs) | Plan, setup steps and test reports |
-| [system_config/](system_config) | Cyclone DDS, LXD preseed/profiles, setup scripts (new-PTL provisioning, RT kernel, LXD, control container, CAN, XRoboToolkit PC Service, RealSense), `tests/` (device and RT checks) |
+| [docker/](docker) | Dockerfile (one stage per container), `compose.yaml`, `compose.manus.yaml` (local MANUS SDK build), DDS config for the host network |
+| [system_config/](system_config) | Cyclone DDS, LXD preseed/profiles (legacy), setup scripts (new-PTL provisioning, RT kernel, LXD, control container, CAN, XRoboToolkit PC Service, RealSense), `tests/` (device and RT checks) |
 | [ros2_ws/](ros2_ws) | ROS 2 workspace: own packages in `src/`, upstream sources pinned in `upstream.repos` / `third_party.repos` (built inside the `control` container) |
 
 ROS 2 packages:
@@ -85,6 +86,7 @@ ROS 2 packages:
 
 - [docs/plan.md](docs/plan.md) - Implementation plan (architecture, deployment, ROS2 packages, topics, phases)
 - [docs/setup_steps.md](docs/setup_steps.md) - Executed setup steps and test reports for P0-P4 (incl. RT kernel latency, RealSense in LXD), new-PTL migration (with Dockerfile mapping), pitfalls
+- [docs/docker.md](docs/docker.md) - Docker stack: LXD -> Docker mapping, images, compose settings, new-PTL install, re-validation
 - [docs/architecture_request.md](docs/architecture_request.md) - Original architecture design request
 
 ## Quick Start
@@ -94,13 +96,25 @@ New PTL (Ubuntu 24.04):
 ```bash
 git clone https://github.com/yanghc18/Robotics-teleop-data-collection.git ~/Robotics-teleop-data-collection
 cd ~/Robotics-teleop-data-collection
-[PROXY=http://host:port] bash system_config/scripts/setup_ptl.sh   # P0 platform, P1 LXD + DDS, P2c control container, P4 teleop container, P4b PC Service, P4c RealSense (RSUSB)
+[PROXY=http://host:port] bash system_config/scripts/setup_ptl.sh   # P0 platform, P1d Docker engine, P2d image build, P4b PC Service
 bash system_config/scripts/p0b_setup_rt_kernel.sh                  # PREEMPT_RT kernel, core 3 isolated for the ros2_control loop, then reboot
+cd docker && docker compose up -d                                   # idle containers; run commands with docker compose exec (docs/docker.md)
 ```
 
-After a failed step, fix the cause and re-run with `setup_ptl.sh --from <p0|p1|p2|p2c|p4|p4b|p4c>`. Re-login afterwards (groups) and run `sudo system_config/scripts/can_setup.sh --lxd` when the CAN adapters are connected. `HOST_WS=1` additionally builds the optional ROS 2 workspace on the host (P2).
+`LEGACY_LXD=1` runs the previous LXD path (P1 LXD + DDS, P2c control container, P4 teleop container, P4c RealSense).
+
+After a failed step, fix the cause and re-run with `setup_ptl.sh --from <step>` (Docker: `p0 p1d p2d p4b`; LXD: `p0 p1 p2 p2c p4 p4b p4c`). Re-login afterwards (groups) and run `sudo system_config/scripts/can_setup.sh` (Docker; LXD: `--lxd`) when the CAN adapters are connected. `HOST_WS=1` additionally builds the optional ROS 2 workspace on the host (P2).
 
 Run with mock hardware and a simulated operator (nothing starts automatically):
+
+```bash
+cd docker
+docker compose exec control bash -ic 'ros2 launch openarm_o6_bringup bringup.launch.py mode:=teleop'   # control: ros2_control + safety monitor
+docker compose exec control bash -ic 'ros2 run openarm_o6_bringup go_ready.py'                          # control: ready pose
+docker compose exec teleop  bash -ic 'ros2 launch teleop_retargeting teleop.launch.py fake_operator:=true'
+```
+
+LXD (legacy):
 
 ```bash
 sudo lxc exec control -- bash -ic 'ros2 launch openarm_o6_bringup bringup.launch.py mode:=teleop'   # control: ros2_control + safety monitor
