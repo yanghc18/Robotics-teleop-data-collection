@@ -88,7 +88,10 @@ for f in eci-archive-keyring.gpg oneapi-archive-keyring.gpg openvino-archive-key
 done
 # The host's OpenVINO 2025.3 pin is not copied: the AMR repo no longer has ros-jazzy-openvino-node 2025.3, and a
 # mixed install (openvino 2025.3 + node 2026.x) hangs at process exit in the container.
-for f in amr oneapi; do
+pins=(amr oneapi)
+# Newer robotics-installer releases ship amr-package-pins (oneAPI + the current OpenVINO) instead of oneapi.
+[ -f /etc/apt/preferences.d/amr-package-pins ] && pins=(amr amr-package-pins)
+for f in "${pins[@]}"; do
   [ -f "/etc/apt/preferences.d/$f" ] && cp "/etc/apt/preferences.d/$f" "$APT_DIR/preferences/" || echo "missing $f (run P0 first)"
 done
 chown -R "$REAL_USER:$REAL_USER" "$APT_DIR"

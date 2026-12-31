@@ -35,8 +35,8 @@ chmod +x robotics-installer
 log "Run robotics-installer (about 40 min)"
 args=(-auto -profile base -distro jazzy)
 [ -n "$PROXY" ] && args+=(-proxy)
-# A previous (partial) run leaves a state file; -resume skips completed stages.
-[ -f /var/lib/robotics-installer/state.json ] && args+=(-resume)
+# A previous (partial) run leaves a state file; -resume skips completed stages. Its directory is root-only.
+if sudo test -f /var/lib/robotics-installer/state.json; then args+=(-resume); fi
 sudo -E ./robotics-installer "${args[@]}"
 
 log "Verify"
