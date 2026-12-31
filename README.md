@@ -146,7 +146,7 @@ LXD (legacy) path:
 - The PTL has two USB 3 controllers, so three cameras cannot each have their own.
 - Both arms and both O6 hands were tested on real hardware ([docs/setup_steps.md](docs/setup_steps.md) P2.8, P2.9). On the shared arm buses the O6 hands are not reliable once the arms run; with the hands on their own USB-CAN adapters (2026-12-21) all four hardware components stay active while arms and hands move together. The arm loop runs at 200 Hz (classic CAN limit about 260 Hz).
 - `demo_arms_hands.py` (bringup in `mode:=manual`, real or mock hardware) moves both arms (`loop23`, 1.0 rad/s) and both hands (counting 1-5-1) at the same time, about 34 s; `--dry-run` prints the arm trajectory only.
-- A full `setup_ptl.sh` run on a clean machine has not been validated yet (validated from P2 and per step).
+- A full LXD `setup_ptl.sh` run on a clean machine has not been validated (validated from P2 and per step); the Docker path passed one on 2026-12-31 ([docs/docker.md](docs/docker.md), section 9).
 
 ## Status
 

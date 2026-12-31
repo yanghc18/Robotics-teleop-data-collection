@@ -95,6 +95,8 @@ Apt pins (`/etc/apt/preferences.d/`):
 | `oneapi` | `intel-oneapi-{runtime,compiler,mkl}-*` version `2026.*`, priority 1001 |
 | `intel-openvino` | `openvino`, `openvino-libraries-dev` `2025.3.0*` (1001); `ros-jazzy-openvino-{node,wrapper-lib}` `2025.3.0*` (1002) |
 
+Newer robotics-installer releases (seen 2026-12-31) write one file, `amr-package-pins`, instead of `oneapi` and `intel-openvino`, and pin OpenVINO `2026.5.0*`.
+
 Packages by stage:
 
 | Stage | Packages / action | Host-only / Container |
@@ -878,7 +880,7 @@ sudo bash system_config/scripts/p0c_setup_gs_usb.sh                             
 ```
 
 `setup_ptl.sh` writes one log per step (`~/setup_p0.log`, `~/setup_p1.log`, `~/setup_p2c.log`, `~/setup_p4.log`, `~/setup_p4b.log`, `~/setup_p4c.log`; `~/setup_p2.log` with `HOST_WS=1`).
-Validated on the current PTL with `--from p2` before the control container existed; `p1` (`ONLY=control`) followed by `p2c` was re-run from a freshly deleted `control` container on 2026-12-03 (about 6.5 min for `p1` and 12 min for `p2c`, including Gazebo packages pulled in by `openarm_description`; 8 packages built, mock bringup activated all 8 trajectory and state-broadcaster controllers, RT thread SCHED_FIFO 50 on core 3). A full `setup_ptl.sh` run on a clean machine is still to be done.
+Validated on the current PTL with `--from p2` before the control container existed; `p1` (`ONLY=control`) followed by `p2c` was re-run from a freshly deleted `control` container on 2026-12-03 (about 6.5 min for `p1` and 12 min for `p2c`, including Gazebo packages pulled in by `openarm_description`; 8 packages built, mock bringup activated all 8 trajectory and state-broadcaster controllers, RT thread SCHED_FIFO 50 on core 3). A full LXD `setup_ptl.sh` run on a clean machine is still to be done (the Docker path has passed one, see [docker.md](docker.md), section 9).
 
 ---
 

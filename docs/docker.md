@@ -278,10 +278,26 @@ The checks with mock hardware ran on ROS domain 43, next to the LXD stack on dom
 | Startup and stop | The arms move to zero at bringup (section 4); after stopping, all 14 arm motors report disabled |
 | Not tested | Trajectories / `go_ready`, finger motion, `safety_test.py` and latency on the real arms, teleoperation |
 
+### Clean install on a second PTL (2026-12-31)
+
+Core Ultra X7 358H, fresh Ubuntu 24.04.4, Docker only (no LXD), following section 6. No CAN adapters or other devices
+connected.
+
+| Check | Result |
+|---|---|
+| `setup_ptl.sh` (P0, P1d, P2d, P4b), RT kernel, `gs_usb` | Pass (P0 needed re-runs, see the pitfalls below) |
+| OpenVINO 2026.5.0, host and `perception-ai` | CPU, GPU, NPU |
+| `control`: mock bringup, `mode:=manual` | 8 trajectory / state-broadcaster controllers active; RT thread `FF 50` on core 3; host receives `/joint_states` |
+| 200 Hz loop, 120 s (24k cycles) | Period std 0.0098 ms, p99.9 5.099 ms, max 5.118 ms; CM `total_time` mean 56.5 us / max 79.9 us |
+| P3 `safety_test.py`, `mode:=teleop` | 7 / 7 pass (command timeout max 78.7 ms, e-stop max 0.4 ms) |
+| Not tested | Mock teleoperation and latency |
+
 ### Pitfalls found
 
 | Symptom | Cause / fix |
 |---|---|
+| P0 stops in robotics-installer with `GitHub API rate limit exceeded` | The anonymous quota is per public IP, shared behind a corporate proxy. Wait for the reset time in the message and re-run; finished stages are skipped (`-resume`) |
+| `p1d` reports `missing oneapi` | Newer robotics-installer releases ship `amr-package-pins` instead; `p1d` copies whichever exists |
 | Host `ros2` sees nothing although `CYCLONEDDS_URI` was exported | Sourcing `/opt/ros/jazzy/setup.bash` on the host runs the environment hooks of the Intel Robotics SDK packages `picknplace` and `rvc`, which **set `CYCLONEDDS_URI`** to their own XML. Export `CYCLONEDDS_URI` after sourcing (the `# teleop-ros-env` block in `~/.bashrc` comes after the source line). The images do not contain these packages |
 | `ros2 topic echo` in one container reports "does not appear to be published" while a listener in another container receives | With the host network all containers and the host share one `ros2 daemon` per domain (`127.0.0.1`); a daemon started with another DDS config answers for everyone. `ros2 daemon stop`, or use `--no-daemon` |
 | `perception-ai`: `ros-jazzy-openvino-node` 2025.3 not installable | The AMR repo now only has 2026.x; the host's 2025.3 pin is not copied (`p1d`) and the image pins OpenVINO and the node to `OPENVINO_VERSION` (2026.5.0). Mixing `openvino` 2026.5.1 with the node 2026.5.0 fails with a file conflict |
